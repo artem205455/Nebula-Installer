@@ -180,3 +180,7 @@ go test ./internal/installer -run TestInstallThenReinstall -v
 The integration tests spin up a TLS server that serves a real archive and a
 really signed manifest, then install into a temporary folder — including
 reinstall, tampered package, wrong key, wrong channel and cancellation.
+
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE).
