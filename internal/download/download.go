@@ -25,6 +25,12 @@ var (
 	ErrBadURL      = errors.New("download blocked: invalid URL")
 	ErrIncomplete  = errors.New("download incomplete")
 	ErrDisk        = errors.New("cannot write the downloaded file")
+	// ErrSizeMismatch means the host announced a length that disagrees with the
+	// signed manifest. Retrying cannot fix a misconfigured host.
+	ErrSizeMismatch = errors.New("server announced an unexpected size")
+	// ErrEncoding means the response was transfer-encoded, so the bytes we would
+	// hash are not the bytes that were signed.
+	ErrEncoding = errors.New("unsupported content encoding")
 )
 
 // StatusError is returned for a non-200 response.
@@ -136,6 +142,19 @@ func attemptFetch(ctx context.Context, rawURL, dst string, opts Options) (*Resul
 		return nil, &StatusError{Code: resp.StatusCode, URL: rawURL}
 	}
 
+	// A transcoding proxy or a CDN that gzips a zip would hand us bytes that do
+	// not match the signed digest; say so instead of reporting a broken package.
+	if encoding := strings.TrimSpace(resp.Header.Get("Content-Encoding")); encoding != "" && !strings.EqualFold(encoding, "identity") {
+		return nil, fmt.Errorf("%w: host sent %q, which changes the bytes we hash", ErrEncoding, encoding)
+	}
+	// Fail before the transfer rather than after it: a host that announces a
+	// different length than the manifest is misconfigured, and the user should
+	// not wait minutes to be told so.
+	if opts.ExpectedSize > 0 && resp.ContentLength > 0 && resp.ContentLength != opts.ExpectedSize {
+		return nil, fmt.Errorf("%w: host announced %d bytes, manifest expects %d",
+			ErrSizeMismatch, resp.ContentLength, opts.ExpectedSize)
+	}
+
 	total := resp.ContentLength
 	if total <= 0 {
 		total = opts.ExpectedSize
@@ -208,7 +227,7 @@ func retryable(err error) bool {
 		return false
 	case errors.Is(err, ErrInsecureURL), errors.Is(err, ErrBadURL):
 		return false
-	case errors.Is(err, ErrDisk):
+	case errors.Is(err, ErrDisk), errors.Is(err, ErrSizeMismatch), errors.Is(err, ErrEncoding):
 		return false
 	}
 	var se *StatusError

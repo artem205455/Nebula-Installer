@@ -153,3 +153,44 @@ func TestFetchHonoursCancellation(t *testing.T) {
 		t.Fatalf("got %v, want context.Canceled", err)
 	}
 }
+
+
+func TestFetchRejectsAnnouncedSizeMismatch(t *testing.T) {
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.Header().Set("Content-Length", "10")
+		_, _ = w.Write([]byte("0123456789"))
+	}))
+	defer srv.Close()
+
+	_, err := download.Fetch(context.Background(), srv.URL, filepath.Join(t.TempDir(), "f"), download.Options{
+		AllowInsecure: true,
+		ExpectedSize:  99,
+		Retries:       3,
+		RetryDelay:    time.Millisecond,
+	})
+	if !errors.Is(err, download.ErrSizeMismatch) {
+		t.Fatalf("got %v, want ErrSizeMismatch", err)
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("a size mismatch was retried %d times, want 1 request", got)
+	}
+}
+
+func TestFetchRejectsTransferEncoding(t *testing.T) {
+	// A CDN that gzips the package would change the bytes we hash; say so
+	// instead of reporting a corrupted package.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write([]byte("not really gzip"))
+	}))
+	defer srv.Close()
+
+	_, err := download.Fetch(context.Background(), srv.URL, filepath.Join(t.TempDir(), "f"), download.Options{
+		AllowInsecure: true,
+	})
+	if !errors.Is(err, download.ErrEncoding) {
+		t.Fatalf("got %v, want ErrEncoding", err)
+	}
+}
