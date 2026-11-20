@@ -1,0 +1,25 @@
+# Build output
+/build/bin/
+/dist/
+*.exe
+*.dll
+*.syso
+
+# Signing material must never be committed
+*.key
+*.pem
+keys/*.key
+secrets/
+.env
+.env.*
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Local payload staging
+/payload/**
+!/payload/README.md

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "channel": "stable",
+  "version": "1.4.2",
+  "released_at": "2025-03-01T12:00:00Z",
+  "notes": "Nebula HUD: fixed blur on Intel GPUs",
+  "entrypoint": "Nebula.exe",
+  "required_installer": "1.0.0",
+  "package": {
+    "url": "https://github.com/nebula-client/releases/releases/download/v1.4.2/nebula-client-1.4.2.zip",
+    "size": 268435456,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "format": "zip",
+    "compression": "deflate",
+    "encrypted": false
+  },
+  "signature": "REPLACE_WITH_THE_BASE64_ED25519_SIGNATURE_PRODUCED_BY_nebula-release",
+  "key_id": "nebula-release-1"
+}

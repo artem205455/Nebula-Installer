@@ -1,0 +1,136 @@
+# Release manifest
+
+`manifest.json` is the single document the installer trusts. It is small, signed,
+and published next to the package it describes.
+
+A real one looks like this (`nebula-release build` writes it, see
+`manifest.example.json` in this folder):
+
+```json
+{
+  "schema": 1,
+  "channel": "stable",
+  "version": "1.4.2",
+  "released_at": "2025-03-01T12:00:00Z",
+  "notes": "Nebula HUD: fixed blur on Intel GPUs",
+  "entrypoint": "Nebula.exe",
+  "required_installer": "1.0.0",
+  "package": {
+    "url": "https://github.com/nebula-client/releases/releases/download/v1.4.2/nebula-client-1.4.2.zip",
+    "size": 268435456,
+    "sha256": "9f2c…64 hex characters…",
+    "format": "zip",
+    "compression": "deflate",
+    "encrypted": false
+  },
+  "signature": "base64 Ed25519 signature over the canonical payload",
+  "key_id": "nebula-release-1"
+}
+```
+
+## Fields
+
+`schema` (integer, required) — manifest format version. This installer accepts `1`
+and refuses anything else, because a newer schema may mean fields it would ignore.
+
+`channel` (string, required) — release channel. The installer only accepts the
+channel it was built for (`stable`). This is what stops a correctly signed beta
+manifest from being served to stable users.
+
+`version` (string, required) — product version, semver. Shown in the UI, stored in
+the installation record, compared with what is already installed.
+
+`released_at` (string, required) — RFC 3339 timestamp, normalised to UTC when
+signed.
+
+`notes` (string, optional) — short release note, shown to the user at most as a
+tooltip. Keep it to one line.
+
+`entrypoint` (string, required) — the executable inside the archive that the
+desktop shortcut and the "Launch" button point at. Must be a plain file name: no
+directory separators, no drive letter, and it must end in `.exe`. This is
+validated before extraction, so a manifest cannot name `..\..\evil.exe`.
+
+`required_installer` (string, optional) — minimum installer version that may
+install this release. If the running installer is older, it stops with "this
+release needs a newer installer" instead of installing something it may not
+understand.
+
+`package.url` (string, required) — absolute `https://` URL of the archive. No
+credentials in the URL. Plain `http` is rejected by the manifest validator *and*
+by the downloader.
+
+`package.size` (integer, required) — exact byte length of the archive. Used to
+detect a truncated download and to show a real total before the server has spoken.
+
+`package.sha256` (string, required) — 64 hex characters, lowercase for signing.
+Computed over the file as downloaded (ciphertext, if encrypted).
+
+`package.format` (string, optional) — `zip`. Defaults to `zip` when omitted. Any
+other value is rejected; nothing else is implemented.
+
+`package.compression` (string, optional) — informational: `deflate` or `store`.
+
+`package.encrypted` (boolean, optional, default `false`) — the archive is sealed
+with AES-256-GCM (`internal/cryptogcm`). The client needs the AES key; see below.
+
+`package.key_id` (string, optional) — which AES key sealed the package.
+
+`signature` (string, required) — base64 Ed25519 signature over the canonical
+payload, exactly 64 bytes once decoded. See `docs/SIGNING.md`.
+
+`key_id` (string, optional) — which Ed25519 key signed the manifest. Defaults to
+`nebula-release-1`. Not part of the signed payload, so rotating the id does not
+invalidate anything.
+
+## Producing one
+
+```bash
+# archive + manifest in one step
+go run ./cmd/nebula-release build \
+  -src payload -out dist -version 1.4.2 -channel stable \
+  -base-url https://example.invalid/releases/download/v1.4.2 \
+  -key-env NEBULA_SIGNING_KEY \
+  -notes "Nebula HUD: fixed blur on Intel GPUs" \
+  -min-installer 1.0.0
+
+# or sign an archive you already published
+go run ./cmd/nebula-release manifest \
+  -version 1.4.2 -package dist/nebula-client-1.4.2.zip \
+  -url https://example.invalid/releases/download/v1.4.2/nebula-client-1.4.2.zip \
+  -key-env NEBULA_SIGNING_KEY -out dist/manifest.json
+```
+
+Both refuse to write a manifest that would not validate, and both print the
+`sha256` of the signed payload so it can be recorded in the release log.
+
+## Encrypted packages (optional)
+
+```bash
+export NEBULA_PACKAGE_KEY=$(openssl rand -base64 32)
+go run ./cmd/nebula-release manifest -version 1.4.2 \
+  -package dist/nebula-client-1.4.2.zip \
+  -url https://example.invalid/nebula-client-1.4.2.zip \
+  -key-env NEBULA_SIGNING_KEY \
+  -encrypted -package-key-id pkg-2025-03 \
+  -out dist/manifest.json
+```
+
+The container format is: magic `NBLA`, version byte, key id, random 8-byte nonce
+prefix, then a series of `uint32 length + ciphertext` chunks, each sealed with
+AES-256-GCM using `nonce = prefix || counter` and the whole header as additional
+authenticated data. Streaming, so a 300 MB package never sits in memory.
+
+The installer resolves the key from `NEBULA_PACKAGE_KEY` or from a value embedded
+at build time. Be honest about the scope: the key has to reach the client, so this
+protects the package on a mirror and in transit, not from a user inspecting the
+installer. HTTPS remains the primary protection.
+
+## Serving it
+
+* Cache lifetime for `manifest.json`: a minute or two. It is the pointer to "the
+  current stable release".
+* Cache lifetime for the archive: immutable, one year, it never changes.
+* The `Content-Length` of the archive must be accurate; a CDN that rewrites the
+  body (transcoding, transparent gzip) will break the digest and the installer
+  will correctly refuse the download.

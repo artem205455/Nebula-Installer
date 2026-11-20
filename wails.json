@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "nebula-installer",
+  "outputfilename": "NebulaInstaller",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dev:watcher": "",
+  "frontend:dev:serverUrl": "",
+  "author": {
+    "name": "Nebula",
+    "email": "dev@nebula-client.net"
+  },
+  "info": {
+    "companyName": "Nebula",
+    "productName": "Nebula Client Installer",
+    "productVersion": "1.0.0",
+    "copyright": "Copyright (c) Nebula",
+    "comments": "Installs Nebula Client"
+  }
+}

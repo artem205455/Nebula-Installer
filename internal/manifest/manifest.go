@@ -1,0 +1,220 @@
+// Package manifest models the signed release manifest the installer consumes.
+//
+// The signature is produced over a canonical re-serialisation of the manifest
+// with the signature fields removed (see SigningPayload). The release tool in
+// cmd/nebula-release uses the exact same function, which is what makes the
+// canonical form well defined. docs/SIGNING.md documents the byte layout for
+// third party verifiers.
+package manifest
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"path"
+	"strings"
+	"time"
+)
+
+// SupportedSchema is the manifest schema this installer understands. A build
+// must refuse anything newer, because it cannot know what changed.
+const SupportedSchema = 1
+
+// ErrSignatureMissing is returned when a manifest carries no signature.
+var ErrSignatureMissing = errors.New("manifest is not signed")
+
+// Manifest describes one published release.
+type Manifest struct {
+	Schema            int       `json:"schema"`
+	Channel           string    `json:"channel"`
+	Version           string    `json:"version"`
+	ReleasedAt        time.Time `json:"released_at"`
+	Notes             string    `json:"notes,omitempty"`
+	Entrypoint        string    `json:"entrypoint"`
+	RequiredInstaller string    `json:"required_installer,omitempty"`
+	Package           Package   `json:"package"`
+	Signature         string    `json:"signature"`
+	KeyID             string    `json:"key_id,omitempty"`
+}
+
+// Package describes the downloadable artefact.
+type Package struct {
+	URL         string `json:"url"`
+	Size        int64  `json:"size"`
+	SHA256      string `json:"sha256"`
+	Format      string `json:"format"`
+	Compression string `json:"compression,omitempty"`
+	Encrypted   bool   `json:"encrypted,omitempty"`
+	KeyID       string `json:"key_id,omitempty"`
+}
+
+// signedPayload is the manifest without signature and key_id. Field order is
+// fixed and there are no maps, so encoding/json always produces the same bytes.
+type signedPayload struct {
+	Schema            int       `json:"schema"`
+	Channel           string    `json:"channel"`
+	Version           string    `json:"version"`
+	ReleasedAt        time.Time `json:"released_at"`
+	Notes             string    `json:"notes,omitempty"`
+	Entrypoint        string    `json:"entrypoint"`
+	RequiredInstaller string    `json:"required_installer,omitempty"`
+	Package           Package   `json:"package"`
+}
+
+// SigningPayload returns the canonical bytes that are signed and verified.
+func (m *Manifest) SigningPayload() ([]byte, error) {
+	if m == nil {
+		return nil, errors.New("manifest is nil")
+	}
+	// Normalise the digest so a manifest written with uppercase hex still
+	// produces the same signed bytes.
+	pkg := m.Package
+	pkg.SHA256 = pkg.NormalizedSHA256()
+	p := signedPayload{
+		Schema:            m.Schema,
+		Channel:           m.Channel,
+		Version:           m.Version,
+		ReleasedAt:        m.ReleasedAt.UTC(),
+		Notes:             m.Notes,
+		Entrypoint:        m.Entrypoint,
+		RequiredInstaller: m.RequiredInstaller,
+		Package:           pkg,
+	}
+	// Marshalling a struct without maps is deterministic, so both sides agree
+	// byte for byte.
+	return json.Marshal(p)
+}
+
+// Parse decodes and validates a manifest document.
+func Parse(data []byte) (*Manifest, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, errors.New("manifest is empty")
+	}
+	var m Manifest
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&m); err != nil {
+		return nil, fmt.Errorf("manifest is not valid JSON: %w", err)
+	}
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// Validate enforces every invariant, including a well formed signature.
+func (m *Manifest) Validate() error {
+	if err := m.ValidateContent(); err != nil {
+		return err
+	}
+	return m.validateSignature()
+}
+
+// ValidateContent checks everything except the signature. The release tool uses
+// it before signing, when the signature field is still empty.
+func (m *Manifest) ValidateContent() error {
+	if m == nil {
+		return errors.New("manifest is nil")
+	}
+	if m.Schema != SupportedSchema {
+		return fmt.Errorf("unsupported manifest schema %d (this installer understands %d)", m.Schema, SupportedSchema)
+	}
+	if strings.TrimSpace(m.Channel) == "" {
+		return errors.New("manifest has no channel")
+	}
+	if strings.TrimSpace(m.Version) == "" {
+		return errors.New("manifest has no version")
+	}
+	if m.ReleasedAt.IsZero() {
+		return errors.New("manifest has no release date")
+	}
+	if err := validateEntrypoint(m.Entrypoint); err != nil {
+		return err
+	}
+	return m.Package.Validate()
+}
+
+func (m *Manifest) validateSignature() error {
+	sig := strings.TrimSpace(m.Signature)
+	if sig == "" {
+		return ErrSignatureMissing
+	}
+	raw, err := base64.StdEncoding.DecodeString(sig)
+	if err != nil {
+		return fmt.Errorf("manifest signature is not valid base64: %w", err)
+	}
+	if len(raw) != 64 {
+		return fmt.Errorf("manifest signature must be 64 bytes, got %d", len(raw))
+	}
+	return nil
+}
+
+// Validate enforces the invariants of a package description.
+func (p Package) Validate() error {
+	u, err := url.Parse(strings.TrimSpace(p.URL))
+	if err != nil {
+		return fmt.Errorf("package url is invalid: %w", err)
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return fmt.Errorf("package url must use https, got %q", u.Scheme)
+	}
+	if u.Host == "" {
+		return errors.New("package url has no host")
+	}
+	if u.User != nil {
+		return errors.New("package url must not embed credentials")
+	}
+	if p.Size <= 0 {
+		return errors.New("package size must be positive")
+	}
+	sum := strings.ToLower(strings.TrimSpace(p.SHA256))
+	if len(sum) != 64 {
+		return fmt.Errorf("package sha256 must be 64 hex characters, got %d", len(sum))
+	}
+	if _, err := hex.DecodeString(sum); err != nil {
+		return fmt.Errorf("package sha256 is not hex: %w", err)
+	}
+	switch strings.ToLower(strings.TrimSpace(p.Format)) {
+	case "", "zip":
+	default:
+		return fmt.Errorf("unsupported package format %q (only zip is supported)", p.Format)
+	}
+	return nil
+}
+
+// ArchiveFormat returns the normalised archive format, defaulting to zip.
+func (p Package) ArchiveFormat() string {
+	f := strings.ToLower(strings.TrimSpace(p.Format))
+	if f == "" {
+		return "zip"
+	}
+	return f
+}
+
+// NormalizedSHA256 is the lowercase hex digest to compare against.
+func (p Package) NormalizedSHA256() string {
+	return strings.ToLower(strings.TrimSpace(p.SHA256))
+}
+
+// validateEntrypoint keeps the launcher path a plain file name inside the
+// install folder. Anything with a separator would let a manifest write outside
+// the install directory even before the archive is opened.
+func validateEntrypoint(name string) error {
+	n := strings.TrimSpace(name)
+	if n == "" {
+		return errors.New("manifest has no entrypoint")
+	}
+	if n != path.Base(n) || strings.ContainsAny(n, `/\:`) {
+		return fmt.Errorf("entrypoint %q must be a plain file name", name)
+	}
+	if n == "." || n == ".." {
+		return fmt.Errorf("entrypoint %q is not a file name", name)
+	}
+	if !strings.HasSuffix(strings.ToLower(n), ".exe") {
+		return fmt.Errorf("entrypoint %q must be an .exe", name)
+	}
+	return nil
+}

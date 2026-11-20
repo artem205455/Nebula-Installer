@@ -1,0 +1,182 @@
+# Nebula Client — Windows Installer
+
+The installer for Nebula Client: a small, self-contained Wails application that
+installs the Minecraft 1.8.9 Forge based client safely.
+
+It is a real installer, not a mock-up. It fetches a signed release manifest over
+HTTPS, verifies the Ed25519 signature, downloads the package, checks its SHA-256,
+unpacks it with zip-slip and zip-bomb protection, commits it into the chosen
+folder, writes an installation record and creates a desktop shortcut. Every step
+reports real progress and can be cancelled.
+
+```
++--------------------- 430 x 520, frameless  ---------------------+
+|  Nebula                                          -    x         |
+|                                                                 |
+|                          ( logo )                               |
+|                       Nebula Client                             |
+|            Minecraft Java Edition 1.8.9 - Forge                 |
+|                                                                 |
+|  INSTALL FOLDER                                                 |
+|  [ C:\Users\you\AppData\Local\Nebula\Client ]      [ Browse ]   |
+|  Version 1.4.2 is already installed.                            |
+|  [x] Create a desktop shortcut                                  |
+|  [                Install                ]                      |
+|  -------------------------------------------------------------  |
+|  Latest 1.4.2                                       v1.0.0      |
++-----------------------------------------------------------------+
+```
+
+## What works today
+
+| Requirement | Where |
+| --- | --- |
+| Install folder selection, created on demand | `app.go`, `internal/paths` |
+| Download of the stable release with real progress | `internal/download` |
+| SHA-256 verification of the downloaded bytes | `internal/verify`, `internal/installer` |
+| Ed25519 signature verification of the manifest | `internal/manifest`, `internal/keys`, `internal/verify` |
+| Safe extraction (traversal, devices, symlinks, bombs) | `internal/archive` |
+| Network error handling with bounded retries | `internal/download` |
+| Temp file cleanup, including leftovers from a crash | `internal/installer`, `internal/paths` |
+| Desktop shortcut | `internal/shortcut` |
+| Reinstall / repair over an existing installation | `internal/installer` |
+| Optional AES-256-GCM sealed packages | `internal/cryptogcm` |
+| Release packing, signing and verification tool | `cmd/nebula-release`, `internal/pack` |
+| CI and release pipeline | `.github/workflows/` |
+
+Nothing in the UI thread blocks: `Start` returns immediately and the work runs in
+a goroutine that talks to the frontend through Wails events.
+
+## What still needs external infrastructure
+
+These are integration points, deliberately isolated:
+
+1. **Release host.** `internal/config/config.go` has `ManifestURL`, defaulting to
+   `https://releases.nebula-client.net/stable/manifest.json`. Point it at your CDN
+   or at a public GitHub release (`.../releases/latest/download/manifest.json`)
+   and rebuild. Nothing else changes.
+2. **Signing key.** `internal/keys/keys.go` ships an empty keyring on purpose.
+   Generate a key pair with `nebula-release keygen` and paste the public key in.
+   Until then the installer refuses to install anything, with a clear message.
+3. **Client payload.** `payload/` must contain what actually gets installed (the
+   launcher executable plus game files). The release workflow packs whatever is
+   there; see `payload/README.md`.
+4. **Code signing certificate.** The EXE is unsigned, so Windows SmartScreen will
+   warn on first run. Buy a certificate and sign `NebulaInstaller.exe` in the
+   release workflow (see `docs/BUILD.md`).
+
+## Layout
+
+```
+.
+├── main.go                      Wails bootstrap, window and asset embedding
+├── app.go                       UI boundary: bound methods, events, state
+├── wails.json                   Wails project config (no Node build step)
+├── frontend/dist/               Hand written HTML/CSS/JS, embedded as is
+│   ├── index.html
+│   ├── styles.css
+│   ├── app.js                   Bindings, events, i18n (en/ru), design mock
+│   └── logo.svg
+├── internal/
+│   ├── archive/                 Safe zip extraction
+│   ├── config/                  Constants and build-time overridable defaults
+│   ├── cryptogcm/               AES-256-GCM container (chunked, streaming)
+│   ├── download/                HTTPS download, retries, progress
+│   ├── installer/               Orchestration, install record, error codes
+│   ├── keys/                    Embedded Ed25519 public keyring
+│   ├── logx/                    Rotated log file
+│   ├── manifest/                Manifest model, validation, canonical payload
+│   ├── pack/                    Reproducible release archive
+│   ├── paths/                   Folders, path normalisation, temp sweeping
+│   ├── shell/                   Open folder / launch client
+│   ├── shortcut/                Desktop .lnk via WScript.Shell
+│   ├── signing/                 Ed25519 key parsing and signing
+│   ├── verify/                  SHA-256 and Ed25519 verification
+│   └── version/                 Semver parsing and comparison
+├── cmd/nebula-release/          keygen / pack / manifest / build / verify
+├── docs/                        Build, release, signing, manifest docs
+├── payload/                     Input for the release archive
+└── .github/workflows/           CI and release pipelines
+```
+
+## Build
+
+Requirements: Go 1.22+, the Wails v2 CLI, WebView2 runtime on the target machine.
+No Node.js: the frontend is plain files in `frontend/dist`, already embedded.
+
+```bash
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+go mod tidy
+
+go test ./internal/... ./cmd/...   # unit + integration tests, no network needed
+wails dev                          # live development window
+wails build -platform windows/amd64
+# -> build/bin/NebulaInstaller.exe
+```
+
+The root package is the Wails GUI itself, so it is compiled on Windows (or on
+Linux/macOS with GTK/WebKit development headers installed). Everything under
+`internal/` and `cmd/` builds and tests anywhere.
+
+Details, including how to produce a signed release build, are in
+[docs/BUILD.md](docs/BUILD.md).
+
+## Release
+
+```bash
+# one-time
+go run ./cmd/nebula-release keygen -out keys -key-id nebula-release-1
+# paste the printed public key into internal/keys/keys.go, then
+
+# every release
+go run ./cmd/nebula-release build \
+  -src payload -out dist -version 1.4.2 -channel stable \
+  -base-url https://example.invalid/releases/download/v1.4.2 \
+  -key-env NEBULA_SIGNING_KEY
+```
+
+That produces `dist/nebula-client-1.4.2.zip` and a signed
+`dist/manifest.json`. Serve the zip and the manifest; the installer does the
+rest. See [docs/RELEASE.md](docs/RELEASE.md) for the GitHub Actions setup and
+[docs/MANIFEST.md](docs/MANIFEST.md) for the manifest format.
+
+## Security model
+
+The chain of trust is short and every link is a standard primitive:
+
+```
+embedded Ed25519 public key
+        │  verifies
+        ▼
+manifest signature  ──►  package SHA-256  ──►  downloaded bytes
+                                                  │ (optional)
+                                                  ▼
+                                      AES-256-GCM authentication
+                                                  │
+                                                  ▼
+                                     sandboxed extraction into .nebula-staging
+```
+
+* No GitHub token, API key or secret exists anywhere in the source or the EXE.
+  The installer only reads a public HTTPS URL.
+* HTTPS is enforced by the downloader itself, not only by the manifest validator.
+* Archive entries are validated before disk access: `..`, absolute paths, drive
+  letters, UNC paths, NTFS alternate data streams, reserved device names,
+  trailing dots/spaces, symlinks and over-long paths are all refused.
+* Signature checks cannot be disabled in a release build: `SkipSignature` only
+  works with `-tags dev` or a test build, and `keys` reads an environment
+  override only under the `dev` build tag.
+* No invented cryptography: `crypto/ed25519`, `crypto/sha256`, `crypto/aes`,
+  `crypto/cipher`, `crypto/rand` only.
+
+## Tests
+
+```bash
+go test ./internal/... ./cmd/...   # everything
+go test -race ./internal/...       # as CI runs it
+go test ./internal/installer -run TestInstallThenReinstall -v
+```
+
+The integration tests spin up a TLS server that serves a real archive and a
+really signed manifest, then install into a temporary folder — including
+reinstall, tampered package, wrong key, wrong channel and cancellation.

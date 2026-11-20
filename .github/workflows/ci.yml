@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests (linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: true
+
+      - name: Resolve modules
+        run: go mod tidy
+
+      # The root package is a Wails GUI app and needs GTK/WebKit headers to
+      # link on Linux, so the Linux job checks the platform independent code and
+      # the Windows job compiles the whole thing.
+      - name: Vet
+        run: go vet ./internal/... ./cmd/...
+
+      - name: Test
+        run: go test -race -count=1 ./internal/... ./cmd/...
+
+      - name: Build release tool
+        run: go build -o /tmp/nebula-release ./cmd/nebula-release
+
+  build-windows:
+    name: Build installer (windows/amd64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: true
+
+      - name: Install Wails
+        shell: bash
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+
+      - name: Resolve modules
+        shell: bash
+        run: go mod tidy
+
+      - name: Build
+        shell: bash
+        run: wails build -clean -platform windows/amd64
+
+      - name: Checksum
+        shell: bash
+        run: |
+          cd build/bin
+          sha256sum NebulaInstaller.exe > NebulaInstaller.exe.sha256
+          cat NebulaInstaller.exe.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NebulaInstaller
+          path: |
+            build/bin/NebulaInstaller.exe
+            build/bin/NebulaInstaller.exe.sha256
+          if-no-files-found: error
+          retention-days: 14

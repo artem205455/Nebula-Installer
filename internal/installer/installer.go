@@ -1,0 +1,585 @@
+// Package installer orchestrates a complete Nebula Client installation.
+//
+// It is deliberately free of any UI dependency: the Wails layer in the
+// repository root only translates these calls into events. Everything that
+// touches the network or the disk happens here, behind a context, so the
+// frontend can cancel at any point.
+package installer
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/nebula-client/installer/internal/archive"
+	"github.com/nebula-client/installer/internal/config"
+	"github.com/nebula-client/installer/internal/cryptogcm"
+	"github.com/nebula-client/installer/internal/download"
+	"github.com/nebula-client/installer/internal/keys"
+	"github.com/nebula-client/installer/internal/manifest"
+	"github.com/nebula-client/installer/internal/paths"
+	"github.com/nebula-client/installer/internal/shortcut"
+	"github.com/nebula-client/installer/internal/verify"
+	"github.com/nebula-client/installer/internal/version"
+)
+
+// Stage identifies the phase a progress event belongs to.
+type Stage string
+
+// Installation stages, in order.
+const (
+	StagePrepare  Stage = "prepare"
+	StageManifest Stage = "manifest"
+	StageDownload Stage = "download"
+	StageVerify   Stage = "verify"
+	StageDecrypt  Stage = "decrypt"
+	StageExtract  Stage = "extract"
+	StageCommit   Stage = "commit"
+	StageShortcut Stage = "shortcut"
+	StageCleanup  Stage = "cleanup"
+	StageDone     Stage = "done"
+)
+
+// Progress is a single progress snapshot for the UI.
+type Progress struct {
+	Stage      Stage   `json:"stage"`
+	Percent    float64 `json:"percent"`
+	Message    string  `json:"message"`
+	Detail     string  `json:"detail"`
+	BytesDone  int64   `json:"bytesDone"`
+	BytesTotal int64   `json:"bytesTotal"`
+	SpeedBps   float64 `json:"speedBps"`
+	ETA        int     `json:"eta"`
+}
+
+// Options configures a run. Every field has a sane default except TargetDir.
+type Options struct {
+	// TargetDir is the install folder. Empty means the default location.
+	TargetDir string
+	// ManifestURL overrides the packaged manifest location.
+	ManifestURL string
+	// SkipShortcut disables desktop shortcut creation.
+	SkipShortcut bool
+	// ShortcutName is the .lnk name without extension.
+	ShortcutName string
+	// Progress receives throttled progress snapshots. It must not block.
+	Progress func(Progress)
+	// PublicKey overrides the embedded keyring. Tests use this; production
+	// must leave it nil.
+	PublicKey ed25519.PublicKey
+	// SkipSignature disables signature verification. Only honoured when the
+	// binary was built in DevMode or AllowInsecure is set.
+	SkipSignature bool
+	// AllowInsecure permits plain http downloads (tests, local mirrors).
+	AllowInsecure bool
+	// HTTPClient is shared by the manifest request and the download.
+	HTTPClient *http.Client
+	// PackageKey resolves the AES-256-GCM key for an encrypted package.
+	PackageKey func(keyID string) ([]byte, error)
+	// ShortcutFn creates the desktop shortcut. Defaults to the platform
+	// implementation.
+	ShortcutFn func(spec shortcut.Spec) (string, error)
+	// Now is the clock, injected for tests.
+	Now func() time.Time
+	// KeepTemp leaves the staging directory behind for debugging.
+	KeepTemp bool
+}
+
+// Result describes a successful installation.
+type Result struct {
+	Version      string   `json:"version"`
+	Channel      string   `json:"channel"`
+	InstallDir   string   `json:"installDir"`
+	Entrypoint   string   `json:"entrypoint"`
+	SHA256       string   `json:"sha256"`
+	ShortcutPath string   `json:"shortcutPath"`
+	Files        int      `json:"files"`
+	Bytes        int64    `json:"bytes"`
+	Downloaded   int64    `json:"downloaded"`
+	DurationMS   int64    `json:"durationMs"`
+	Warnings     []string `json:"warnings"`
+}
+
+// Run performs a full installation. It returns only when the installation has
+// completed, failed or been cancelled.
+func Run(ctx context.Context, opt Options) (*Result, error) {
+	started := time.Now()
+	opt.applyDefaults()
+
+	// --- resolve and prepare the target -------------------------------------
+	raw := strings.TrimSpace(opt.TargetDir)
+	if raw == "" {
+		raw = paths.DefaultInstallDir()
+	}
+	target, err := paths.NormalizeUserPath(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrTarget, err)
+	}
+	if isVolumeRoot(target) {
+		return nil, fmt.Errorf("%w: choose a folder inside a drive, not the drive root", ErrTarget)
+	}
+	opt.Progress(Progress{Stage: StagePrepare, Percent: 0, Message: stageLabel(StagePrepare)})
+	if err := paths.EnsureDir(target); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrTarget, target, err)
+	}
+
+	// --- signed manifest ----------------------------------------------------
+	opt.Progress(Progress{Stage: StageManifest, Percent: 1, Message: stageLabel(StageManifest)})
+	m, err := fetchManifest(ctx, &opt)
+	if err != nil {
+		return nil, err
+	}
+	if m.RequiredInstaller != "" && !version.AtLeast(config.InstallerVersion, m.RequiredInstaller) {
+		return nil, fmt.Errorf("%w: release %s needs installer %s or newer, this is %s",
+			ErrManifest, m.Version, m.RequiredInstaller, config.InstallerVersion)
+	}
+
+	// --- stage weighting ----------------------------------------------------
+	stages := []stageRange{
+		{StageDownload, 60},
+		{StageVerify, 5},
+	}
+	if m.Package.Encrypted {
+		stages = append(stages, stageRange{StageDecrypt, 8})
+	}
+	stages = append(stages,
+		stageRange{StageExtract, 20},
+		stageRange{StageCommit, 3},
+		stageRange{StageShortcut, 2},
+		stageRange{StageCleanup, 2},
+	)
+	tr := newTracker(stages, 2, 98, opt.Progress)
+
+	// --- temporary workspace ------------------------------------------------
+	tmpDir, err := os.MkdirTemp("", config.TempPrefix)
+	if err != nil {
+		return nil, fmt.Errorf("%w: cannot create a temporary folder: %v", ErrDisk, err)
+	}
+	removed := false
+	defer func() {
+		if !removed && !opt.KeepTemp {
+			_ = os.RemoveAll(tmpDir)
+		}
+	}()
+
+	var warnings []string
+
+	// --- download -----------------------------------------------------------
+	packagePath := filepath.Join(tmpDir, "package."+m.Package.ArchiveFormat())
+	dlCtx, cancelDownload := context.WithTimeout(ctx, config.DownloadTimeout)
+	defer cancelDownload()
+
+	tr.stage(StageDownload)
+	dl, err := download.Fetch(dlCtx, m.Package.URL, packagePath, download.Options{
+		Client:           opt.HTTPClient,
+		AllowInsecure:    opt.AllowInsecure,
+		Retries:          config.DownloadRetries,
+		RetryDelay:       config.RetryBaseDelay,
+		ExpectedSize:     m.Package.Size,
+		UserAgent:        config.UserAgent(),
+		ProgressInterval: config.ProgressInterval,
+		Progress: func(p download.Progress) {
+			tr.sub(StageDownload, p.Percent/100, "", p.BytesDone, p.BytesTotal, p.SpeedBps, p.ETASeconds)
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNetwork, err)
+	}
+	if dl.Size != m.Package.Size {
+		return nil, fmt.Errorf("%w: downloaded %d bytes, manifest announced %d", ErrIntegrity, dl.Size, m.Package.Size)
+	}
+	tr.sub(StageDownload, 1, "", dl.Size, m.Package.Size, 0, 0)
+
+	// --- SHA-256 over the bytes that are actually on disk -------------------
+	tr.stage(StageVerify)
+	sum, err := verify.SHA256File(packagePath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: cannot hash the package: %v", ErrDisk, err)
+	}
+	if !verify.EqualHex(sum, m.Package.NormalizedSHA256()) {
+		return nil, fmt.Errorf("%w: expected %s, got %s", ErrIntegrity, m.Package.NormalizedSHA256(), sum)
+	}
+	tr.sub(StageVerify, 1, "", dl.Size, dl.Size, 0, 0)
+
+	// --- optional AES-256-GCM decryption ------------------------------------
+	if m.Package.Encrypted {
+		tr.stage(StageDecrypt)
+		key, keyErr := opt.PackageKey(m.Package.KeyID)
+		if keyErr != nil {
+			return nil, fmt.Errorf("%w: %v", ErrDecrypt, keyErr)
+		}
+		plain := filepath.Join(tmpDir, "package.zip")
+		if err := decryptFile(key, packagePath, plain); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrDecrypt, err)
+		}
+		packagePath = plain
+		tr.sub(StageDecrypt, 1, "", 0, 0, 0, 0)
+	}
+
+	// --- extract into a staging folder on the same volume -------------------
+	tr.stage(StageExtract)
+	staging := filepath.Join(target, config.StagingDir)
+	if err := os.RemoveAll(staging); err != nil {
+		return nil, fmt.Errorf("%w: cannot reset %s: %v", ErrDisk, staging, err)
+	}
+	summary, err := archive.ExtractZip(ctx, packagePath, staging, archive.DefaultLimits(), func(p archive.Progress) {
+		frac := 0.0
+		if p.Entries > 0 {
+			frac = float64(p.Done) / float64(p.Entries)
+		}
+		tr.sub(StageExtract, frac, p.Current, p.Bytes, m.Package.Size, 0, 0)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrPackage, err)
+	}
+
+	entry := strings.TrimSpace(m.Entrypoint)
+	if entry == "" {
+		entry = config.DefaultEntrypoint
+	}
+	if _, statErr := os.Stat(filepath.Join(staging, entry)); statErr != nil {
+		return nil, fmt.Errorf("%w: the package does not contain %s", ErrPackage, entry)
+	}
+
+	// --- commit -------------------------------------------------------------
+	tr.stage(StageCommit)
+	if err := commitTree(staging, target); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrDisk, err)
+	}
+	if err := os.RemoveAll(staging); err != nil {
+		warnings = append(warnings, "leftover staging folder: "+err.Error())
+	}
+
+	marker := Marker{
+		Product:          config.ProductName,
+		Version:          m.Version,
+		Channel:          m.Channel,
+		SHA256:           m.Package.NormalizedSHA256(),
+		Entrypoint:       entry,
+		InstalledAt:      opt.Now().UTC(),
+		InstallerVersion: config.InstallerVersion,
+		ManifestURL:      opt.ManifestURL,
+		Files:            summary.Files,
+		Bytes:            summary.Bytes,
+	}
+	if err := WriteMarker(target, marker); err != nil {
+		warnings = append(warnings, "installation record could not be written: "+err.Error())
+	}
+	tr.sub(StageCommit, 1, "", 0, 0, 0, 0)
+
+	// --- desktop shortcut ---------------------------------------------------
+	shortcutPath := ""
+	if !opt.SkipShortcut {
+		tr.stage(StageShortcut)
+		exe := filepath.Join(target, entry)
+		path, scErr := opt.ShortcutFn(shortcut.Spec{
+			Name:        opt.ShortcutName,
+			TargetPath:  exe,
+			WorkingDir:  target,
+			IconPath:    exe,
+			Description: config.ProductName,
+		})
+		if scErr != nil {
+			// A shortcut is convenience, not correctness: never fail an
+			// installation because of it.
+			warnings = append(warnings, "desktop shortcut was not created: "+scErr.Error())
+		} else {
+			shortcutPath = path
+		}
+		tr.sub(StageShortcut, 1, "", 0, 0, 0, 0)
+	}
+
+	// --- cleanup ------------------------------------------------------------
+	tr.stage(StageCleanup)
+	if !opt.KeepTemp {
+		if err := os.RemoveAll(tmpDir); err != nil {
+			warnings = append(warnings, "temporary files were not removed: "+err.Error())
+		} else {
+			removed = true
+		}
+	}
+	tr.sub(StageCleanup, 1, "", 0, 0, 0, 0)
+
+	opt.Progress(Progress{Stage: StageDone, Percent: 100, Message: stageLabel(StageDone)})
+
+	return &Result{
+		Version:      m.Version,
+		Channel:      m.Channel,
+		InstallDir:   target,
+		Entrypoint:   entry,
+		SHA256:       m.Package.NormalizedSHA256(),
+		ShortcutPath: shortcutPath,
+		Files:        summary.Files,
+		Bytes:        summary.Bytes,
+		Downloaded:   dl.Size,
+		DurationMS:   time.Since(started).Milliseconds(),
+		Warnings:     warnings,
+	}, nil
+}
+
+func (o *Options) applyDefaults() {
+	if o.Progress == nil {
+		o.Progress = func(Progress) {}
+	}
+	if strings.TrimSpace(o.ManifestURL) == "" {
+		o.ManifestURL = config.ManifestURL
+	}
+	if strings.TrimSpace(o.ShortcutName) == "" {
+		o.ShortcutName = config.ShortcutName
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.ShortcutFn == nil {
+		o.ShortcutFn = shortcut.Create
+	}
+	if o.PackageKey == nil {
+		o.PackageKey = DefaultPackageKey
+	}
+	if o.HTTPClient == nil {
+		o.HTTPClient = &http.Client{
+			Transport: &http.Transport{
+				Proxy:                 http.ProxyFromEnvironment,
+				ForceAttemptHTTP2:     true,
+				MaxIdleConns:          4,
+				IdleConnTimeout:       60 * time.Second,
+				TLSHandshakeTimeout:   15 * time.Second,
+				ResponseHeaderTimeout: 30 * time.Second,
+			},
+		}
+	}
+}
+
+// fetchManifest downloads, parses and authenticates the release manifest.
+func fetchManifest(ctx context.Context, opt *Options) (*manifest.Manifest, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, config.ManifestTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, opt.ManifestURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrManifest, err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", config.UserAgent())
+	req.Header.Set("Cache-Control", "no-cache")
+
+	resp, err := opt.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: cannot reach the release server: %w", ErrNetwork, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%w: release server answered HTTP %d", ErrNetwork, resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, config.MaxManifestBytes))
+	if err != nil {
+		return nil, fmt.Errorf("%w: cannot read the manifest: %w", ErrNetwork, err)
+	}
+
+	m, err := manifest.Parse(body)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrManifest, err)
+	}
+	if strings.TrimSpace(m.Channel) != config.Channel {
+		return nil, fmt.Errorf("%w: manifest channel %q, this installer tracks %q",
+			ErrManifest, m.Channel, config.Channel)
+	}
+	if err := verifyManifest(m, opt); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// verifyManifest checks the Ed25519 signature over the canonical payload.
+func verifyManifest(m *manifest.Manifest, opt *Options) error {
+	if opt.SkipSignature {
+		if !config.DevMode && !opt.AllowInsecure {
+			return fmt.Errorf("%w: signature verification cannot be disabled in a release build", ErrSignature)
+		}
+		return nil
+	}
+	payload, err := m.SigningPayload()
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrSignature, err)
+	}
+	pub := opt.PublicKey
+	if pub == nil {
+		pub, err = keys.Resolve(m.KeyID)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrSignature, err)
+		}
+	}
+	if err := verify.Ed25519(pub, payload, m.Signature); err != nil {
+		return fmt.Errorf("%w: %v", ErrSignature, err)
+	}
+	return nil
+}
+
+// decryptFile opens an AES-256-GCM container onto disk.
+func decryptFile(key []byte, src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := cryptogcm.Decrypt(key, in, out); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// commitTree moves the staged package into the install folder, overwriting the
+// previous installation. Renames keep it cheap; a copy is only used when a
+// rename is refused, which on Windows usually means a file is still open.
+func commitTree(staging, target string) error {
+	entries, err := os.ReadDir(staging)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		switch e.Name() {
+		case config.MarkerDir, config.StagingDir:
+			continue
+		}
+		src := filepath.Join(staging, e.Name())
+		dst := filepath.Join(target, e.Name())
+		if e.IsDir() {
+			if err := moveDir(src, dst); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := moveFile(src, dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func moveDir(src, dst string) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		s := filepath.Join(src, e.Name())
+		d := filepath.Join(dst, e.Name())
+		if e.IsDir() {
+			if err := moveDir(s, d); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := moveFile(s, d); err != nil {
+			return err
+		}
+	}
+	return os.Remove(src)
+}
+
+func moveFile(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(src, dst); err != nil {
+		if copyErr := copyFile(src, dst); copyErr != nil {
+			return fmt.Errorf("install %s: %v (copy fallback: %v)", dst, err, copyErr)
+		}
+		return os.Remove(src)
+	}
+	return nil
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	st, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, st.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// isVolumeRoot rejects "C:\" and friends.
+func isVolumeRoot(p string) bool {
+	vol := filepath.VolumeName(p)
+	if vol == "" {
+		return false
+	}
+	return filepath.Clean(p) == filepath.Clean(vol+string(os.PathSeparator))
+}
+
+
+// Release is the public description of the published build, returned by Check.
+type Release struct {
+	Version           string    `json:"version"`
+	Channel           string    `json:"channel"`
+	Notes             string    `json:"notes"`
+	ReleasedAt        time.Time `json:"releasedAt"`
+	Size              int64     `json:"size"`
+	Encrypted         bool      `json:"encrypted"`
+	RequiredInstaller string    `json:"requiredInstaller"`
+}
+
+// Check fetches and authenticates the manifest without installing anything, so
+// the UI can show which version is currently published. It performs exactly the
+// same signature check an installation would, which makes it a cheap way to
+// detect a broken release before the user presses Install.
+func Check(ctx context.Context, opt Options) (*Release, error) {
+	opt.applyDefaults()
+	m, err := fetchManifest(ctx, &opt)
+	if err != nil {
+		return nil, err
+	}
+	return &Release{
+		Version:           m.Version,
+		Channel:           m.Channel,
+		Notes:             m.Notes,
+		ReleasedAt:        m.ReleasedAt,
+		Size:              m.Package.Size,
+		Encrypted:         m.Package.Encrypted,
+		RequiredInstaller: m.RequiredInstaller,
+	}, nil
+}
