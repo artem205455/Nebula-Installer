@@ -131,3 +131,32 @@ func TestCleanStaleTemp(t *testing.T) {
 		t.Errorf("the fresh directory was removed: %v", err)
 	}
 }
+
+
+func TestNormalizeUserPathKeepsUnknownDollarNames(t *testing.T) {
+	// A Windows folder may legitimately contain a dollar sign. Expanding unknown
+	// variables to "" would silently point the installer at a different folder.
+	dir := filepath.Join(t.TempDir(), "$New", "Client")
+	got, err := paths.NormalizeUserPath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != filepath.Clean(dir) {
+		t.Fatalf("got %q, want %q", got, filepath.Clean(dir))
+	}
+}
+
+func TestIsReservedName(t *testing.T) {
+	reserved := []string{"CON", "con.txt", "NUL", "COM1", "lpt9.dat", "aux.log", "CONOUT$", "nul.tar.gz"}
+	for _, name := range reserved {
+		if !paths.IsReservedName(name) {
+			t.Errorf("IsReservedName(%q) = false, want true", name)
+		}
+	}
+	ordinary := []string{"console.exe", "Nebula.exe", "mods", "com10.txt", "nulify.txt", "auxiliary.cfg"}
+	for _, name := range ordinary {
+		if paths.IsReservedName(name) {
+			t.Errorf("IsReservedName(%q) = true, want false", name)
+		}
+	}
+}

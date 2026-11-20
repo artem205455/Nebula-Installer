@@ -56,6 +56,7 @@
         disk: "The installer could not write the files to disk.",
         cancelled: "Installation cancelled.",
         unknown: "Something went wrong. The log has the details.",
+        bridge: "The installer's backend did not start. Restart Nebula Installer; if it keeps happening, the log has the details.",
       },
     },
     ru: {
@@ -103,6 +104,7 @@
         disk: "Не удалось записать файлы на диск.",
         cancelled: "Установка отменена.",
         unknown: "Что-то пошло не так. Подробности в логе.",
+        bridge: "Внутренний модуль установщика не запустился. Перезапустите Nebula Installer; если ошибка повторяется, подробности в логе.",
       },
     },
   };
@@ -115,19 +117,34 @@
 
   /* ---------- platform bridge ---------- */
 
-  const bridge = (window.go && window.go.main && window.go.main.App) || null;
-  // The runtime object is read through a variable because the design mock
-  // installs its own implementation before the UI subscribes.
-  let eventsApi = window.runtime || null;
-  const isMock = !bridge;
+  // Wails injects window.go and window.runtime when the runtime is ready, which
+  // can be after this script runs on a slow first paint. Never conclude "not a
+  // Wails app" from a single look: wait for the bridge, and fall back to the
+  // design mock only where a mock is legitimate (a plain browser).
+  let bridge = null;
+  let eventsApi = null;
+  let isMock = false;
 
-  if (isMock) {
-    console.info("[nebula] Wails runtime not found — running the design mock.");
+  const MOCK_ALLOWED =
+    location.protocol === "file:" || new URLSearchParams(location.search).has("mock");
+
+  async function waitForBridge(timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (window.go && window.go.main && window.go.main.App) {
+        bridge = window.go.main.App;
+        eventsApi = window.runtime || null;
+        return true;
+      }
+      if (Date.now() >= deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   }
 
   async function call(method, ...args) {
-    if (!bridge) return mockCall(method, ...args);
-    return bridge[method](...args);
+    if (bridge) return bridge[method](...args);
+    if (isMock) return mockCall(method, ...args);
+    throw new Error("installer backend is not available");
   }
 
   /* ---------- state ---------- */
@@ -296,6 +313,15 @@
     showScreen("error");
   }
 
+  function showBridgeFailure() {
+    state.busy = false;
+    el.errorTitle.textContent = T.errorTitle;
+    el.errorMessage.textContent = T.errors.bridge;
+    el.errorDetail.textContent = "window.go is undefined";
+    el.retry.disabled = true;
+    showScreen("error");
+  }
+
   /* ---------- actions ---------- */
 
   async function beginInstall() {
@@ -397,6 +423,23 @@
   async function boot() {
     applyI18n();
     wire();
+
+    if (!(await waitForBridge(4000))) {
+      if (!MOCK_ALLOWED) {
+        showBridgeFailure();
+        return;
+      }
+      // A plain browser for design review: no bridge will ever appear, so route
+      // "runtime" events into the same handlers the real app uses.
+      isMock = true;
+      eventsApi = {
+        EventsOn: (name, cb) => {
+          (mockListeners[name] = mockListeners[name] || []).push(cb);
+        },
+      };
+      console.info("[nebula] Wails runtime not found — running the design mock.");
+    }
+
     subscribe();
 
     try {
@@ -524,16 +567,6 @@
       }
     }, 180);
     return Promise.resolve({});
-  }
-
-  if (isMock) {
-    // Route "runtime" events into the same handlers the real app uses, so every
-    // screen can be reviewed in a plain browser.
-    eventsApi = {
-      EventsOn: (name, cb) => {
-        (mockListeners[name] = mockListeners[name] || []).push(cb);
-      },
-    };
   }
 
   boot();

@@ -1,0 +1,169 @@
+package main
+
+import (
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/nebula-client/installer/internal/manifest"
+	"github.com/nebula-client/installer/internal/signing"
+	"github.com/nebula-client/installer/internal/verify"
+)
+
+func TestValidKeyID(t *testing.T) {
+	for _, id := range []string{"nebula-release-1", "key_2", "A1"} {
+		if err := validKeyID(id); err != nil {
+			t.Errorf("validKeyID(%q) = %v, want nil", id, err)
+		}
+	}
+	// A key id ends up in a file name, so anything path-like must be refused.
+	for _, id := range []string{"", "../evil", "a/b", `a\b`, "a b", "a.b", "ключ", strings.Repeat("a", 65)} {
+		if err := validKeyID(id); err == nil {
+			t.Errorf("validKeyID(%q) = nil, want an error", id)
+		}
+	}
+}
+
+func TestParseTime(t *testing.T) {
+	for _, in := range []string{"2025-03-01T12:00:00Z", "2025-03-01T12:00:00+03:00", "2025-03-01"} {
+		if _, err := parseTime(in); err != nil {
+			t.Errorf("parseTime(%q) = %v", in, err)
+		}
+	}
+	if _, err := parseTime("not a timestamp"); err == nil {
+		t.Error("parseTime accepted nonsense")
+	}
+	if ts, err := parseTime(""); err != nil || ts.IsZero() {
+		t.Errorf("parseTime(\"\") = %v, %v; want the current time", ts, err)
+	}
+}
+
+func TestSplitList(t *testing.T) {
+	got := splitList(" .git/**, *.log ,, *.tmp ")
+	want := []string{".git/**", "*.log", "*.tmp"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("splitList = %v, want %v", got, want)
+	}
+	if len(splitList("")) != 0 {
+		t.Fatal("splitList(\"\") should be empty")
+	}
+}
+
+func TestBytesLabel(t *testing.T) {
+	cases := map[int64]string{
+		512:        "512 B",
+		2048:       "2.0 KB",
+		5 << 20:    "5.0 MB",
+		3 << 30:    "3.0 GB",
+	}
+	for in, want := range cases {
+		if got := bytesLabel(in); got != want {
+			t.Errorf("bytesLabel(%d) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestBuildProducesVerifiableRelease(t *testing.T) {
+	dir := t.TempDir()
+	payload := filepath.Join(dir, "payload")
+	if err := os.MkdirAll(payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(payload, "Nebula.exe"), []byte("launcher"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	seed, pub := signing.NewKeyPair()
+	keyPath := filepath.Join(dir, "test.key")
+	if err := os.WriteFile(keyPath, []byte(base64.StdEncoding.EncodeToString(seed)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out := filepath.Join(dir, "dist")
+	if err := cmdBuild([]string{
+		"-src", payload,
+		"-out", out,
+		"-version", "1.2.3",
+		"-base-url", "https://example.invalid/releases/download/v1.2.3",
+		"-key", keyPath,
+		"-released-at", "2025-03-01T12:00:00Z",
+	}); err != nil {
+		t.Fatalf("cmdBuild: %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(out, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Parse(data)
+	if err != nil {
+		t.Fatalf("the produced manifest does not validate: %v", err)
+	}
+	if m.Version != "1.2.3" {
+		t.Fatalf("version = %q", m.Version)
+	}
+	if want := "https://example.invalid/releases/download/v1.2.3/nebula-client-1.2.3.zip"; m.Package.URL != want {
+		t.Fatalf("package url = %q, want %q", m.Package.URL, want)
+	}
+	if !m.ReleasedAt.Equal(m.ReleasedAt.UTC()) || m.ReleasedAt.Year() != 2025 {
+		t.Fatalf("release date = %s", m.ReleasedAt)
+	}
+
+	payloadBytes, err := m.SigningPayload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verify.Ed25519(pub, payloadBytes, m.Signature); err != nil {
+		t.Fatalf("the produced signature does not verify: %v", err)
+	}
+
+	zipPath := filepath.Join(out, "nebula-client-1.2.3.zip")
+	sum, err := verify.SHA256File(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !verify.EqualHex(sum, m.Package.NormalizedSHA256()) {
+		t.Fatalf("sha256 = %s, manifest says %s", sum, m.Package.NormalizedSHA256())
+	}
+	info, err := os.Stat(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != m.Package.Size {
+		t.Fatalf("size = %d, manifest says %d", info.Size(), m.Package.Size)
+	}
+}
+
+func TestBuildRefusesArchiveWithoutEntrypoint(t *testing.T) {
+	dir := t.TempDir()
+	payload := filepath.Join(dir, "payload")
+	if err := os.MkdirAll(payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(payload, "Other.exe"), []byte("not the launcher"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	seed, _ := signing.NewKeyPair()
+	keyPath := filepath.Join(dir, "test.key")
+	if err := os.WriteFile(keyPath, []byte(base64.StdEncoding.EncodeToString(seed)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := cmdBuild([]string{
+		"-src", payload,
+		"-out", filepath.Join(dir, "dist"),
+		"-version", "1.2.3",
+		"-base-url", "https://example.invalid/releases/download/v1.2.3",
+		"-key", keyPath,
+	})
+	if err == nil {
+		t.Fatal("a package without the entrypoint must not be published")
+	}
+	if !strings.Contains(err.Error(), "entrypoint") {
+		t.Fatalf("error = %v, want it to mention the entrypoint", err)
+	}
+}

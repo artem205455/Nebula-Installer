@@ -196,9 +196,15 @@ jobs:
           else
             TOKEN="${DEFAULT_TOKEN}"
           fi
-          GH_TOKEN="${TOKEN}" gh release create "${TAG}" "${ASSETS[@]}" \
-            --repo "${REPO}" \
-            --title "Nebula Client ${VERSION}" \
-            --notes "${NOTES}" \
-            --latest
+          export GH_TOKEN="${TOKEN}"
+          if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            # Re-run of the same tag: replace the assets instead of failing.
+            gh release upload "${TAG}" "${ASSETS[@]}" --repo "${REPO}" --clobber
+          else
+            gh release create "${TAG}" "${ASSETS[@]}" \
+              --repo "${REPO}" \
+              --title "Nebula Client ${VERSION}" \
+              --notes "${NOTES}" \
+              --latest
+          fi
           echo "published ${BASE_URL}/manifest.json"

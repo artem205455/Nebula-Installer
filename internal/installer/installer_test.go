@@ -1,6 +1,7 @@
 package installer_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -14,10 +15,12 @@ import (
 	"time"
 
 	"github.com/nebula-client/installer/internal/config"
+	"github.com/nebula-client/installer/internal/cryptogcm"
 	"github.com/nebula-client/installer/internal/installer"
 	"github.com/nebula-client/installer/internal/manifest"
 	"github.com/nebula-client/installer/internal/pack"
 	"github.com/nebula-client/installer/internal/signing"
+	"github.com/nebula-client/installer/internal/verify"
 )
 
 // release is a complete, self contained fake release: a signed manifest served
@@ -150,9 +153,9 @@ func TestInstallThenReinstall(t *testing.T) {
 	}
 
 	for name, want := range map[string]string{
-		"Nebula.exe":           "launcher-binary",
-		"mods/nebula-hud.jar":  "jar-bytes",
-		"config/nebula.toml":   "enabled = true\n",
+		"Nebula.exe":          "launcher-binary",
+		"mods/nebula-hud.jar": "jar-bytes",
+		"config/nebula.toml":  "enabled = true\n",
 	} {
 		got, readErr := os.ReadFile(filepath.Join(target, filepath.FromSlash(name)))
 		if readErr != nil {
@@ -354,5 +357,99 @@ func mustWrite(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+
+func TestForeignFolderIsRefused(t *testing.T) {
+	rel := newRelease(t)
+	target := filepath.Join(t.TempDir(), "Documents")
+	mustWrite(t, filepath.Join(target, "coursework.txt"), "important")
+
+	_, err := installer.Run(context.Background(), rel.options(target))
+	if !errors.Is(err, installer.ErrTarget) {
+		t.Fatalf("got %v, want ErrTarget", err)
+	}
+	if code := installer.Classify(err); code != installer.CodeTarget {
+		t.Fatalf("Classify = %q", code)
+	}
+
+	// The user's own data must be untouched and nothing installed beside it.
+	got, readErr := os.ReadFile(filepath.Join(target, "coursework.txt"))
+	if readErr != nil || string(got) != "important" {
+		t.Fatalf("user data was modified: %q, %v", got, readErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(target, "Nebula.exe")); !os.IsNotExist(statErr) {
+		t.Fatal("files were installed into a foreign folder")
+	}
+}
+
+func TestFolderWithLostRecordIsRepairable(t *testing.T) {
+	rel := newRelease(t)
+	target := filepath.Join(t.TempDir(), "Client")
+	// A previous installation whose record was lost still holds the launcher.
+	mustWrite(t, filepath.Join(target, "Nebula.exe"), "old-launcher")
+
+	if _, err := installer.Run(context.Background(), rel.options(target)); err != nil {
+		t.Fatalf("repair was refused: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(target, "Nebula.exe"))
+	if err != nil || string(got) != "launcher-binary" {
+		t.Fatalf("launcher was not repaired: %q, %v", got, err)
+	}
+}
+
+func TestEncryptedPackageInstalls(t *testing.T) {
+	rel := newRelease(t)
+	key := bytes.Repeat([]byte{0x11}, cryptogcm.KeySize)
+
+	var sealed bytes.Buffer
+	if err := cryptogcm.Encrypt(key, "pkg-1", bytes.NewReader(rel.body), &sealed); err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	rel.body = sealed.Bytes()
+	rel.man.Package.Size = int64(len(rel.body))
+	rel.man.Package.SHA256 = verify.SHA256Bytes(rel.body)
+	rel.man.Package.Encrypted = true
+	rel.man.Package.KeyID = "pkg-1"
+	rel.sign(t)
+
+	target := filepath.Join(t.TempDir(), "Client")
+	opt := rel.options(target)
+	opt.PackageKey = func(string) ([]byte, error) { return key, nil }
+
+	res, err := installer.Run(context.Background(), opt)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Files != 3 {
+		t.Fatalf("files = %d, want 3", res.Files)
+	}
+	if _, err := os.Stat(filepath.Join(target, "Nebula.exe")); err != nil {
+		t.Fatalf("entrypoint missing after an encrypted install: %v", err)
+	}
+}
+
+func TestEncryptedPackageKeyIDMismatchIsRefused(t *testing.T) {
+	rel := newRelease(t)
+	key := bytes.Repeat([]byte{0x22}, cryptogcm.KeySize)
+
+	var sealed bytes.Buffer
+	if err := cryptogcm.Encrypt(key, "pkg-1", bytes.NewReader(rel.body), &sealed); err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	rel.body = sealed.Bytes()
+	rel.man.Package.Size = int64(len(rel.body))
+	rel.man.Package.SHA256 = verify.SHA256Bytes(rel.body)
+	rel.man.Package.Encrypted = true
+	rel.man.Package.KeyID = "pkg-2" // the container says pkg-1
+	rel.sign(t)
+
+	opt := rel.options(filepath.Join(t.TempDir(), "Client"))
+	opt.PackageKey = func(string) ([]byte, error) { return key, nil }
+
+	_, err := installer.Run(context.Background(), opt)
+	if !errors.Is(err, installer.ErrDecrypt) {
+		t.Fatalf("got %v, want ErrDecrypt", err)
 	}
 }

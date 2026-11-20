@@ -65,6 +65,9 @@ type App struct {
 	state   State
 	cancel  context.CancelFunc
 	running bool
+	// closing is set by shutdown: after it, the runtime may already be gone and
+	// emitting an event would be pointless at best.
+	closing bool
 }
 
 // NewApp constructs the application object.
@@ -112,6 +115,7 @@ func (a *App) startup(ctx context.Context) {
 // shutdown is called by Wails before the process exits.
 func (a *App) shutdown(context.Context) {
 	a.mu.Lock()
+	a.closing = true
 	cancel := a.cancel
 	a.mu.Unlock()
 	if cancel != nil {
@@ -180,12 +184,16 @@ func (a *App) PickDirectory() (string, error) {
 // further news arrives as events.
 func (a *App) Start(opts StartOptions) (State, error) {
 	a.mu.Lock()
-	running := a.running
-	state := a.state
-	a.mu.Unlock()
-	if running {
+	if a.running {
+		state := a.state
+		a.mu.Unlock()
 		return state, errors.New("an installation is already running")
 	}
+	// Claim the slot while the lock is still held: two calls arriving at the
+	// same time must not both pass the check above.
+	a.running = true
+	state := a.state
+	a.mu.Unlock()
 
 	raw := strings.TrimSpace(opts.TargetDir)
 	if raw == "" {
@@ -193,13 +201,13 @@ func (a *App) Start(opts StartOptions) (State, error) {
 	}
 	target, err := paths.NormalizeUserPath(raw)
 	if err != nil {
+		a.release()
 		return state, fmt.Errorf("%w: %v", installer.ErrTarget, err)
 	}
 
 	ctx, cancel := context.WithCancel(a.ctx)
 
 	a.mu.Lock()
-	a.running = true
 	a.cancel = cancel
 	a.state.Busy = true
 	a.state.TargetDir = target
@@ -212,10 +220,19 @@ func (a *App) Start(opts StartOptions) (State, error) {
 		ManifestURL:  config.ManifestURL,
 		SkipShortcut: opts.SkipShortcut,
 		Progress: func(p installer.Progress) {
-			wruntime.EventsEmit(a.ctx, eventProgress, p)
+			a.emit(eventProgress, p)
 		},
 	})
 	return state, nil
+}
+
+// release clears the single-flight flag when Start fails before the goroutine
+// takes ownership of it.
+func (a *App) release() {
+	a.mu.Lock()
+	a.running = false
+	a.cancel = nil
+	a.mu.Unlock()
 }
 
 // run is the goroutine behind Start.
@@ -236,10 +253,10 @@ func (a *App) run(ctx context.Context, cancel context.CancelFunc, opts installer
 		code := installer.Classify(err)
 		if code == installer.CodeCancelled {
 			a.logger.Printf("install cancelled by user")
-			wruntime.EventsEmit(a.ctx, eventCancelled, nil)
+			a.emit(eventCancelled, nil)
 		} else {
 			a.logger.Printf("install failed: code=%s err=%v", code, err)
-			wruntime.EventsEmit(a.ctx, eventError, ErrorPayload{
+			a.emit(eventError, ErrorPayload{
 				Code:    code,
 				Message: installer.HumanMessage(err),
 			})
@@ -254,7 +271,7 @@ func (a *App) run(ctx context.Context, cancel context.CancelFunc, opts installer
 		a.logger.Printf("install warning: %s", w)
 	}
 	a.refreshInstalled()
-	wruntime.EventsEmit(a.ctx, eventDone, res)
+	a.emit(eventDone, res)
 }
 
 // Cancel asks the running installation to stop.
@@ -359,8 +376,20 @@ func (a *App) refreshInstalled() {
 }
 
 func (a *App) emitState(state State) {
+	a.emit(eventState, state)
+}
+
+// emit sends an event unless the application is shutting down, in which case the
+// Wails runtime may already be gone.
+func (a *App) emit(name string, payload any) {
 	if a.ctx == nil {
 		return
 	}
-	wruntime.EventsEmit(a.ctx, eventState, state)
+	a.mu.Lock()
+	closing := a.closing
+	a.mu.Unlock()
+	if closing {
+		return
+	}
+	wruntime.EventsEmit(a.ctx, name, payload)
 }

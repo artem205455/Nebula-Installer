@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nebula-client/installer/internal/archive"
 	"github.com/nebula-client/installer/internal/config"
 	"github.com/nebula-client/installer/internal/keys"
 	"github.com/nebula-client/installer/internal/manifest"
@@ -85,6 +86,9 @@ func cmdKeygen(args []string) error {
 	out := fs.String("out", "keys", "directory to write the key pair into")
 	id := fs.String("key-id", keys.DefaultKeyID, "key id used for the file names")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := validKeyID(*id); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(*out, 0o700); err != nil {
@@ -186,6 +190,7 @@ func cmdManifest(args []string) error {
 	releasedAt := fs.String("released-at", "", "RFC3339 release timestamp, defaults to now")
 	encrypted := fs.Bool("encrypted", false, "the archive is AES-256-GCM sealed")
 	packageKeyID := fs.String("package-key-id", "", "key id of the AES key")
+	prefix := fs.String("prefix", "", "folder inside the archive, if it was packed with one")
 	out := fs.String("out", "dist/manifest.json", "output file")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -197,6 +202,9 @@ func cmdManifest(args []string) error {
 	}
 	sum, err := verify.SHA256File(*pkgPath)
 	if err != nil {
+		return err
+	}
+	if err := requireEntrypoint(*pkgPath, *entrypoint, *prefix); err != nil {
 		return err
 	}
 	ts, err := parseTime(*releasedAt)
@@ -302,6 +310,9 @@ func cmdBuild(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := requireEntrypoint(zipRes.Path, *entrypoint, *prefix); err != nil {
+		return err
+	}
 
 	m := &manifest.Manifest{
 		Schema:            manifest.SupportedSchema,
@@ -372,10 +383,12 @@ func cmdVerify(args []string) error {
 		if encoded == "" {
 			return fmt.Errorf("verify: environment variable %s is empty", *pubEnv)
 		}
+	} else if strings.TrimSpace(*pubPath) == "" {
+		return errors.New("verify: pass -pubkey <file> or -pubkey-env <VARIABLE>")
 	} else {
 		raw, readErr := os.ReadFile(*pubPath)
 		if readErr != nil {
-			return fmt.Errorf("verify: -pubkey or -pubkey-env is required: %w", readErr)
+			return fmt.Errorf("verify: cannot read the public key: %w", readErr)
 		}
 		encoded = string(raw)
 	}
@@ -510,4 +523,45 @@ func bytesLabel(n int64) string {
 		i++
 	}
 	return fmt.Sprintf("%.1f %s", value, units[i])
+}
+
+
+// validKeyID keeps a key id to characters that are safe in a file name and in a
+// manifest, so "-key-id ../../x" can never write outside the output directory.
+func validKeyID(id string) error {
+	if id == "" {
+		return errors.New("keygen: -key-id must not be empty")
+	}
+	if len(id) > 64 {
+		return fmt.Errorf("keygen: -key-id is %d characters long, the limit is 64", len(id))
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-', r == '_':
+		default:
+			return fmt.Errorf("keygen: -key-id may only contain letters, digits, '-' and '_', got %q", id)
+		}
+	}
+	return nil
+}
+
+// requireEntrypoint refuses to publish an archive that does not contain the
+// launcher the manifest names. That mismatch would otherwise surface only on a
+// user's machine, after the whole download.
+func requireEntrypoint(archivePath, entrypoint, prefix string) error {
+	name := strings.Trim(strings.TrimSpace(prefix), "/")
+	if name != "" {
+		name += "/"
+	}
+	name += entrypoint
+
+	ok, err := archive.Contains(archivePath, name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("the archive does not contain %q, which the manifest names as the entrypoint", name)
+	}
+	return nil
 }

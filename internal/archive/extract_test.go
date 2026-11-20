@@ -232,3 +232,77 @@ func writeZip(t *testing.T, fill func(*zip.Writer) error) string {
 	}
 	return path
 }
+
+
+func TestExtractZipSkipsPlaceholderEntries(t *testing.T) {
+	// "zip -r ." style archives contain "./" entries; they carry no content and
+	// must not fail the whole installation.
+	zipPath := writeZip(t, func(zw *zip.Writer) error {
+		for _, name := range []string{"./", ".", "Nebula.exe"} {
+			w, err := zw.Create(name)
+			if err != nil {
+				return err
+			}
+			if _, err := w.Write([]byte("x")); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	sum, err := archive.ExtractZip(context.Background(), zipPath, t.TempDir(), archive.DefaultLimits(), nil)
+	if err != nil {
+		t.Fatalf("ExtractZip: %v", err)
+	}
+	if sum.Files != 1 || sum.Skipped != 2 {
+		t.Fatalf("files=%d skipped=%d, want 1/2", sum.Files, sum.Skipped)
+	}
+}
+
+func TestExtractZipRejectsSymlinkInsideDestination(t *testing.T) {
+	outside := t.TempDir()
+	dest := t.TempDir()
+	// The other half of zip slip: the archive is innocent, but a link already in
+	// the install folder redirects an entry outside it.
+	if err := os.Symlink(outside, filepath.Join(dest, "mods")); err != nil {
+		t.Skipf("symlinks are not available here: %v", err)
+	}
+	zipPath := writeZip(t, func(zw *zip.Writer) error {
+		w, err := zw.Create("mods/hud.jar")
+		if err != nil {
+			return err
+		}
+		_, err = w.Write([]byte("payload"))
+		return err
+	})
+
+	_, err := archive.ExtractZip(context.Background(), zipPath, dest, archive.DefaultLimits(), nil)
+	if !errors.Is(err, archive.ErrUnsafePath) {
+		t.Fatalf("got %v, want ErrUnsafePath", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(outside, "hud.jar")); !os.IsNotExist(statErr) {
+		t.Fatal("a file was written through the link, outside the destination")
+	}
+}
+
+func TestContains(t *testing.T) {
+	zipPath := writeZip(t, func(zw *zip.Writer) error {
+		w, err := zw.Create("Nebula/Nebula.exe")
+		if err != nil {
+			return err
+		}
+		_, err = w.Write([]byte("x"))
+		return err
+	})
+
+	ok, err := archive.Contains(zipPath, "Nebula/Nebula.exe")
+	if err != nil || !ok {
+		t.Fatalf("Contains = %v, %v; want true", ok, err)
+	}
+	ok, err = archive.Contains(zipPath, "Nebula.exe")
+	if err != nil || ok {
+		t.Fatalf("Contains at the archive root = %v, %v; want false", ok, err)
+	}
+	if _, err := archive.Contains(filepath.Join(t.TempDir(), "missing.zip"), "Nebula.exe"); !errors.Is(err, archive.ErrFormat) {
+		t.Fatalf("got %v, want ErrFormat", err)
+	}
+}

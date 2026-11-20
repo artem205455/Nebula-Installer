@@ -62,15 +62,6 @@ type Summary struct {
 	Skipped int
 }
 
-var reservedNames = map[string]bool{
-	"CON": true, "PRN": true, "AUX": true, "NUL": true,
-	"CONIN$": true, "CONOUT$": true,
-	"COM0": true, "COM1": true, "COM2": true, "COM3": true, "COM4": true,
-	"COM5": true, "COM6": true, "COM7": true, "COM8": true, "COM9": true,
-	"LPT0": true, "LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true,
-	"LPT5": true, "LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
-}
-
 // SecureJoin resolves a zip entry name inside root and refuses anything that
 // could escape it or hit a Windows device. It is exported because it is the
 // single most security critical function in the installer and is worth testing
@@ -105,11 +96,7 @@ func SecureJoin(root, name string, maxLen int) (string, error) {
 		if strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ") {
 			return "", fmt.Errorf("entry segment %q ends with a dot or space", seg)
 		}
-		base := seg
-		if i := strings.IndexByte(base, '.'); i >= 0 {
-			base = base[:i]
-		}
-		if reservedNames[strings.ToUpper(strings.TrimSpace(base))] {
+		if paths.IsReservedName(seg) {
 			return "", fmt.Errorf("entry segment %q is a reserved device name", seg)
 		}
 		out = append(out, seg)
@@ -160,6 +147,9 @@ func ExtractZip(ctx context.Context, zipPath, destDir string, limits Limits, onP
 		target, err := SecureJoin(destDir, f.Name, limits.MaxPathLen)
 		if err != nil {
 			return sum, fmt.Errorf("%w: %q: %v", ErrUnsafePath, f.Name, err)
+		}
+		if err := rejectSymlinkComponents(destDir, target); err != nil {
+			return sum, fmt.Errorf("%q: %w", f.Name, err)
 		}
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(target, 0o755); err != nil {
@@ -269,10 +259,15 @@ func copyLimited(ctx context.Context, dst io.Writer, src io.Reader, maxFile, max
 	}
 }
 
-// skipEntry drops metadata an OS adds when it zips a folder by hand.
+// skipEntry drops entries that carry no content: OS metadata, and the "./"
+// placeholders that "zip -r ." style archives contain. Failing the whole
+// installation over a cosmetic entry would be wrong.
 func skipEntry(name string) bool {
 	clean := strings.ReplaceAll(name, "\\", "/")
 	if strings.HasPrefix(clean, "__MACOSX/") || strings.Contains(clean, "/__MACOSX/") {
+		return true
+	}
+	if trimmed := strings.Trim(clean, "/"); trimmed == "" || trimmed == "." {
 		return true
 	}
 	base := clean
@@ -280,4 +275,66 @@ func skipEntry(name string) bool {
 		base = base[i+1:]
 	}
 	return base == ".DS_Store"
+}
+
+// rejectSymlinkComponents refuses to write through a link that already exists
+// inside the destination.
+//
+// SecureJoin stops ".." in the archive itself; this stops the other half of the
+// attack, where a symbolic link or junction planted in the install folder (by an
+// earlier package, by the user, or by another program) redirects an innocent
+// entry such as "mods/hud.jar" outside the folder.
+func rejectSymlinkComponents(root, target string) error {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnsafePath, err)
+	}
+	if rel == "." {
+		return nil
+	}
+	current := root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				// Nothing exists from here on, so we create the rest ourselves.
+				return nil
+			}
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: %s is a symbolic link", ErrUnsafePath, current)
+		}
+	}
+	return nil
+}
+
+// Contains reports whether the archive has an entry with exactly this name.
+//
+// The release tool uses it to refuse publishing a package that lacks the
+// entrypoint its manifest names: that mistake would otherwise surface only on a
+// user's machine, after the whole download.
+func Contains(zipPath, name string) (bool, error) {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return false, fmt.Errorf("%w: %v", ErrFormat, err)
+	}
+	defer zr.Close()
+
+	want := normaliseEntryName(name)
+	for _, f := range zr.File {
+		if normaliseEntryName(f.Name) == want {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func normaliseEntryName(name string) string {
+	clean := strings.ReplaceAll(name, "\\", "/")
+	return strings.TrimPrefix(strings.TrimPrefix(clean, "./"), "/")
 }

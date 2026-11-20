@@ -73,17 +73,26 @@ decrypt slice instead of leaving a gap.
 ## Install transaction
 
 1. Create and probe the target folder (`paths.EnsureDir`).
-2. Download into a fresh `%TEMP%\nebula-install-*` directory.
-3. Hash the file on disk, compare with the manifest.
-4. Optionally decrypt into the same temp directory.
-5. Extract into `<target>/.nebula-staging`, on the same volume as the target, so
-   the commit is a series of renames rather than a copy.
-6. Verify the entrypoint exists in staging before touching the target.
-7. Commit: move each staged entry into the target, overwriting. A rename is
+2. Reset `<target>/.nebula-staging` and arm a deferred removal, so an interrupted
+   run can never leave a half-written staging folder inside the install folder.
+3. Refuse a folder that already holds files Nebula did not install: a foreign
+   folder has to be empty, a Nebula one is recognised by its record, or by the
+   launcher when the record was lost.
+4. Download into a fresh `%TEMP%\nebula-install-*` directory.
+5. Hash the file on disk, compare with the manifest.
+6. Optionally decrypt into the same temp directory, checking the container key id
+   against the manifest.
+7. Extract into `<target>/.nebula-staging`, on the same volume as the target, so
+   the commit is a series of renames rather than a copy. Every entry is also
+   checked against links that already exist inside the target.
+8. Verify the entrypoint exists in staging before touching the target.
+9. Commit: move each staged entry into the target, overwriting. A rename is
    used; a copy is the fallback when Windows keeps a handle open (antivirus).
-8. Write `<target>/.nebula/install.json` atomically.
-9. Create the shortcut (a failure here is a warning, never an error).
-10. Remove the temp directory; deliver warnings in `Result.Warnings`.
+10. Write `<target>/.nebula/install.json` atomically. This is part of the
+    installation, not a warning: without the record the next run would see a
+    foreign folder.
+11. Create the shortcut (a failure here is a warning, never an error).
+12. Remove the temp directory; deliver warnings in `Result.Warnings`.
 
 Cancellation is checked by every long loop (download copy, each archive entry,
 each chunk of an encrypted stream), so Cancel takes effect immediately and the

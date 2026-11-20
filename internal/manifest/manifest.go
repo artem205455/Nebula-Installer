@@ -18,6 +18,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/nebula-client/installer/internal/paths"
 )
 
 // SupportedSchema is the manifest schema this installer understands. A build
@@ -201,7 +203,8 @@ func (p Package) NormalizedSHA256() string {
 
 // validateEntrypoint keeps the launcher path a plain file name inside the
 // install folder. Anything with a separator would let a manifest write outside
-// the install directory even before the archive is opened.
+// the install directory even before the archive is opened, and a device name
+// would make the shortcut point at the console instead of a file.
 func validateEntrypoint(name string) error {
 	n := strings.TrimSpace(name)
 	if n == "" {
@@ -212,6 +215,18 @@ func validateEntrypoint(name string) error {
 	}
 	if n == "." || n == ".." {
 		return fmt.Errorf("entrypoint %q is not a file name", name)
+	}
+	if len(n) > 128 {
+		return fmt.Errorf("entrypoint is %d characters long, the limit is 128", len(n))
+	}
+	if strings.HasSuffix(n, ".") || strings.HasSuffix(n, " ") {
+		return fmt.Errorf("entrypoint %q ends with a dot or a space", name)
+	}
+	if strings.ContainsFunc(n, func(r rune) bool { return r < 0x20 }) {
+		return fmt.Errorf("entrypoint %q contains a control character", name)
+	}
+	if paths.IsReservedName(n) {
+		return fmt.Errorf("entrypoint %q is a reserved device name", name)
 	}
 	if !strings.HasSuffix(strings.ToLower(n), ".exe") {
 		return fmt.Errorf("entrypoint %q must be an .exe", name)

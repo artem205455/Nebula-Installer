@@ -17,8 +17,25 @@ import (
 // ErrEmpty is returned for a blank path.
 var ErrEmpty = errors.New("path is empty")
 
-// winVarRe matches Windows style environment references such as %LOCALAPPDATA%.
-var winVarRe = regexp.MustCompile(`%([A-Za-z0-9_#()]+)%`)
+// Environment references are expanded only when the variable actually exists.
+// A Windows folder may legitimately contain a dollar sign, and os.ExpandEnv
+// would replace an unknown "$New" with the empty string and quietly destroy the
+// path the user typed.
+var (
+	winVarRe    = regexp.MustCompile(`%([A-Za-z0-9_#()]+)%`)
+	dollarVarRe = regexp.MustCompile(`\$\{([A-Za-z0-9_]+)\}|\$([A-Za-z0-9_]+)`)
+)
+
+// reservedNames are the Windows device names that can never be used as a file
+// or directory name, with or without an extension.
+var reservedNames = map[string]bool{
+	"CON": true, "PRN": true, "AUX": true, "NUL": true,
+	"CONIN$": true, "CONOUT$": true,
+	"COM0": true, "COM1": true, "COM2": true, "COM3": true, "COM4": true,
+	"COM5": true, "COM6": true, "COM7": true, "COM8": true, "COM9": true,
+	"LPT0": true, "LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true,
+	"LPT5": true, "LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+}
 
 // LocalAppData is %LOCALAPPDATA%, with portable fallbacks.
 func LocalAppData() string {
@@ -75,11 +92,18 @@ func NormalizeUserPath(p string) (string, error) {
 }
 
 // expandVars understands both $VAR / ${VAR} and Windows %VAR% syntax, because
-// users paste paths like %LOCALAPPDATA%\Nebula.
+// users paste paths like %LOCALAPPDATA%\Nebula. Unknown variables are left as
+// they are instead of being replaced with an empty string.
 func expandVars(s string) string {
-	s = os.ExpandEnv(s)
-	return winVarRe.ReplaceAllStringFunc(s, func(m string) string {
-		name := m[1 : len(m)-1]
+	s = winVarRe.ReplaceAllStringFunc(s, func(m string) string {
+		if v, ok := os.LookupEnv(m[1 : len(m)-1]); ok {
+			return v
+		}
+		return m
+	})
+	return dollarVarRe.ReplaceAllStringFunc(s, func(m string) string {
+		name := strings.TrimSuffix(strings.TrimPrefix(m, "${"), "}")
+		name = strings.TrimPrefix(name, "$")
 		if v, ok := os.LookupEnv(name); ok {
 			return v
 		}
@@ -126,6 +150,17 @@ func IsSubPath(root, p string) bool {
 		return false
 	}
 	return !filepath.IsAbs(rel)
+}
+
+// IsReservedName reports whether name is a Windows device name (CON, NUL,
+// COM1…), looking past the extension the way Windows does: "CON.txt" is still
+// the console device.
+func IsReservedName(name string) bool {
+	base := name
+	if i := strings.IndexByte(base, '.'); i >= 0 {
+		base = base[:i]
+	}
+	return reservedNames[strings.ToUpper(strings.TrimSpace(base))]
 }
 
 // CleanStaleTemp removes staging directories left behind by a crash or a power

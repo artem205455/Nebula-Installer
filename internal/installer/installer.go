@@ -129,6 +129,15 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if err := paths.EnsureDir(target); err != nil {
 		return nil, fmt.Errorf("%w: %s: %v", ErrTarget, target, err)
 	}
+	// A staging folder left by an interrupted run must not be mistaken for user
+	// data by the safety check below, and must never be reused.
+	staging := filepath.Join(target, config.StagingDir)
+	if err := os.RemoveAll(staging); err != nil {
+		return nil, fmt.Errorf("%w: cannot reset %s: %v", ErrDisk, staging, err)
+	}
+	// Whatever happens from here on, never leave a half-written staging folder
+	// inside the user's install directory.
+	defer func() { _ = os.RemoveAll(staging) }()
 
 	// --- signed manifest ----------------------------------------------------
 	opt.Progress(Progress{Stage: StageManifest, Percent: 1, Message: stageLabel(StageManifest)})
@@ -139,6 +148,16 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if m.RequiredInstaller != "" && !version.AtLeast(config.InstallerVersion, m.RequiredInstaller) {
 		return nil, fmt.Errorf("%w: release %s needs installer %s or newer, this is %s",
 			ErrManifest, m.Version, m.RequiredInstaller, config.InstallerVersion)
+	}
+
+	entry := strings.TrimSpace(m.Entrypoint)
+	if entry == "" {
+		entry = config.DefaultEntrypoint
+	}
+	// Committing overwrites same-named files, so refuse a folder that already
+	// holds somebody else's data instead of quietly merging into it.
+	if err := checkTargetSafety(target, entry); err != nil {
+		return nil, err
 	}
 
 	// --- stage weighting ----------------------------------------------------
@@ -152,9 +171,11 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	stages = append(stages,
 		stageRange{StageExtract, 20},
 		stageRange{StageCommit, 3},
-		stageRange{StageShortcut, 2},
-		stageRange{StageCleanup, 2},
 	)
+	if !opt.SkipShortcut {
+		stages = append(stages, stageRange{StageShortcut, 2})
+	}
+	stages = append(stages, stageRange{StageCleanup, 2})
 	tr := newTracker(stages, 2, 98, opt.Progress)
 
 	// --- temporary workspace ------------------------------------------------
@@ -177,6 +198,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	defer cancelDownload()
 
 	tr.stage(StageDownload)
+	var dlFraction float64
 	dl, err := download.Fetch(dlCtx, m.Package.URL, packagePath, download.Options{
 		Client:           opt.HTTPClient,
 		AllowInsecure:    opt.AllowInsecure,
@@ -186,10 +208,22 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		UserAgent:        config.UserAgent(),
 		ProgressInterval: config.ProgressInterval,
 		Progress: func(p download.Progress) {
-			tr.sub(StageDownload, p.Percent/100, "", p.BytesDone, p.BytesTotal, p.SpeedBps, p.ETASeconds)
+			// A retried attempt reports from zero again, so keep the fraction
+			// monotonic: the bar must never jump backwards.
+			fraction := p.Percent / 100
+			if fraction < dlFraction {
+				fraction = dlFraction
+			}
+			dlFraction = fraction
+			tr.sub(StageDownload, fraction, "", p.BytesDone, p.BytesTotal, p.SpeedBps, p.ETASeconds)
 		},
 	})
 	if err != nil {
+		if errors.Is(err, download.ErrSizeMismatch) {
+			// The host offers a different length than the signed manifest: that
+			// is an integrity problem, not a network hiccup.
+			return nil, fmt.Errorf("%w: %w", ErrIntegrity, err)
+		}
 		return nil, fmt.Errorf("%w: %w", ErrNetwork, err)
 	}
 	if dl.Size != m.Package.Size {
@@ -216,19 +250,20 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 			return nil, fmt.Errorf("%w: %v", ErrDecrypt, keyErr)
 		}
 		plain := filepath.Join(tmpDir, "package.zip")
-		if err := decryptFile(key, packagePath, plain); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrDecrypt, err)
+		containerKeyID, decErr := decryptFile(key, packagePath, plain)
+		if decErr != nil {
+			return nil, fmt.Errorf("%w: %v", ErrDecrypt, decErr)
+		}
+		if want := strings.TrimSpace(m.Package.KeyID); want != "" && containerKeyID != "" && containerKeyID != want {
+			return nil, fmt.Errorf("%w: the container was sealed with key %q but the manifest names %q",
+				ErrDecrypt, containerKeyID, want)
 		}
 		packagePath = plain
 		tr.sub(StageDecrypt, 1, "", 0, 0, 0, 0)
 	}
 
-	// --- extract into a staging folder on the same volume -------------------
+	// --- extract into the staging folder on the same volume ------------------
 	tr.stage(StageExtract)
-	staging := filepath.Join(target, config.StagingDir)
-	if err := os.RemoveAll(staging); err != nil {
-		return nil, fmt.Errorf("%w: cannot reset %s: %v", ErrDisk, staging, err)
-	}
 	summary, err := archive.ExtractZip(ctx, packagePath, staging, archive.DefaultLimits(), func(p archive.Progress) {
 		frac := 0.0
 		if p.Entries > 0 {
@@ -240,10 +275,6 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		return nil, fmt.Errorf("%w: %w", ErrPackage, err)
 	}
 
-	entry := strings.TrimSpace(m.Entrypoint)
-	if entry == "" {
-		entry = config.DefaultEntrypoint
-	}
 	if _, statErr := os.Stat(filepath.Join(staging, entry)); statErr != nil {
 		return nil, fmt.Errorf("%w: the package does not contain %s", ErrPackage, entry)
 	}
@@ -269,8 +300,10 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		Files:            summary.Files,
 		Bytes:            summary.Bytes,
 	}
+	// The record is what marks the folder as ours. Without it the next run sees
+	// a foreign folder, so writing it is part of the installation, not a nicety.
 	if err := WriteMarker(target, marker); err != nil {
-		warnings = append(warnings, "installation record could not be written: "+err.Error())
+		return nil, fmt.Errorf("%w: files were installed but the installation record could not be written: %v", ErrDisk, err)
 	}
 	tr.sub(StageCommit, 1, "", 0, 0, 0, 0)
 
@@ -422,27 +455,64 @@ func verifyManifest(m *manifest.Manifest, opt *Options) error {
 	return nil
 }
 
-// decryptFile opens an AES-256-GCM container onto disk.
-func decryptFile(key []byte, src, dst string) error {
+// decryptFile opens an AES-256-GCM container onto disk and reports the key id
+// recorded inside it, so the caller can cross-check it against the manifest.
+func decryptFile(key []byte, src, dst string) (string, error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer in.Close()
 
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if _, err := cryptogcm.Decrypt(key, in, out); err != nil {
+	keyID, err := cryptogcm.Decrypt(key, in, out)
+	if err != nil {
 		_ = out.Close()
-		return err
+		return keyID, err
 	}
 	if err := out.Sync(); err != nil {
 		_ = out.Close()
-		return err
+		return keyID, err
 	}
-	return out.Close()
+	return keyID, out.Close()
+}
+
+// checkTargetSafety refuses to install into a folder that already holds data we
+// did not put there.
+//
+// The commit step overwrites same-named files, so merging a package into an
+// unrelated folder — the desktop, Program Files, another game — can destroy user
+// data. A Nebula installation is always recognisable: it has a record, or the
+// launcher from an earlier install whose record was lost.
+func checkTargetSafety(dir, entrypoint string) error {
+	marker, err := ReadMarker(dir)
+	if err != nil {
+		// A corrupt record still proves a previous installation existed, so let
+		// the repair through rather than locking the user out of their folder.
+		return nil
+	}
+	if marker != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrTarget, err)
+	}
+	for _, e := range entries {
+		switch e.Name() {
+		case config.MarkerDir, config.StagingDir:
+			continue
+		}
+		if strings.EqualFold(e.Name(), entrypoint) {
+			return nil
+		}
+		return fmt.Errorf("%w: %s already contains files that Nebula did not install; "+
+			"choose an empty folder or the existing Nebula installation", ErrTarget, dir)
+	}
+	return nil
 }
 
 // commitTree moves the staged package into the install folder, overwriting the
@@ -550,7 +620,6 @@ func isVolumeRoot(p string) bool {
 	}
 	return filepath.Clean(p) == filepath.Clean(vol+string(os.PathSeparator))
 }
-
 
 // Release is the public description of the published build, returned by Check.
 type Release struct {

@@ -163,6 +163,15 @@ manifest signature  ──►  package SHA-256  ──►  downloaded bytes
 * Archive entries are validated before disk access: `..`, absolute paths, drive
   letters, UNC paths, NTFS alternate data streams, reserved device names,
   trailing dots/spaces, symlinks and over-long paths are all refused.
+* Extraction also refuses to follow a symbolic link or junction that already
+  exists inside the install folder, so a link planted there cannot redirect a
+  package outside it.
+* The downloader rejects a response whose announced length differs from the
+  signed manifest, and any transfer encoding that would change the bytes it
+  hashes, before the transfer starts.
+* The installer will not commit into a folder that already holds files it did not
+  install: a foreign folder has to be empty, and a Nebula installation is
+  recognised by its record or by the launcher the record names.
 * Signature checks cannot be disabled in a release build: `SkipSignature` only
   works with `-tags dev` or a test build, and `keys` reads an environment
   override only under the `dev` build tag.

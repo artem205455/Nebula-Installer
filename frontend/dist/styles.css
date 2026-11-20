@@ -50,6 +50,7 @@ body {
 /* ---------- titlebar ---------- */
 
 .titlebar {
+  --wails-draggable: drag;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -82,6 +83,7 @@ body {
 }
 
 .window-buttons {
+  --wails-draggable: no-drag;
   display: flex;
   gap: 2px;
 }
