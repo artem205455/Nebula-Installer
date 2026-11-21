@@ -69,7 +69,7 @@ func FromEnv(version string) Config {
 	return Config{
 		Listen:        envString("LISTEN", ":8080"),
 		PublicBaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")), "/"),
-		Token:         strings.TrimSpace(os.Getenv("GITHUB_TOKEN")),
+		Token:         loadGitHubToken(),
 		APIBase:       strings.TrimRight(envString("GITHUB_API", "https://api.github.com"), "/"),
 		// The empty default is deliberate: one process serves both components
 		// unless an operator splits them across ports.
@@ -91,6 +91,19 @@ func FromEnv(version string) Config {
 		StrictManifestURL: envBool("STRICT_MANIFEST_URL", false),
 		Version:           version,
 	}
+}
+
+// loadGitHubToken reads GITHUB_TOKEN from the environment first, then falls back
+// to secrets/github-token.txt for panels without an environment-variable UI.
+func loadGitHubToken() string {
+	if token := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); token != "" {
+		return token
+	}
+	data, err := os.ReadFile("secrets/github-token.txt")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }
 
 // Component returns the component for a path segment.
