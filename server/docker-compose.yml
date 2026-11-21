@@ -1,0 +1,26 @@
+# nebula-server, for `docker compose -f server/docker-compose.yml up -d`
+# from the repository root.
+#
+# The port is published on the loopback only: put the reverse proxy in front of
+# it, which is where TLS terminates. Never publish 8080 to the internet directly.
+services:
+  nebula-server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: nebula-server:latest
+    container_name: nebula-server
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/nebula-server", "-healthcheck", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

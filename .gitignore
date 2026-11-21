@@ -12,6 +12,7 @@ keys/*.key
 secrets/
 .env
 .env.*
+!/server/.env.example
 
 # Editor / OS noise
 .DS_Store

@@ -1,0 +1,533 @@
+package releaseserve
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	// maxManifestBytes caps a manifest the server will read to inspect it. A
+	// manifest is about 1 KiB; 2 MiB is generous and still safe.
+	maxManifestBytes = 2 << 20
+	// copyBuffer is the streaming buffer. Large enough that a 100 MB package is
+	// a few hundred syscalls, small enough that memory per download stays flat.
+	copyBuffer = 128 << 10
+	// flushEvery pushes data to the player regularly without a flush per read,
+	// so progress bars move and a slow line does not look stalled.
+	flushEvery = 256 << 10
+)
+
+// cachedAsset is one resolved asset id with the time it was fetched.
+type cachedAsset struct {
+	asset   Asset
+	fetched time.Time
+}
+
+// Server serves the two components' manifests and packages, streaming the bytes
+// from GitHub without storing them.
+type Server struct {
+	cfg Config
+	gh  *GitHub
+	log *slog.Logger
+
+	mu    sync.RWMutex
+	cache map[string]cachedAsset
+
+	now func() time.Time
+}
+
+// New builds a server. It does not require a token: a missing one is reported by
+// /healthz and by every release request as 503, which is easier to diagnose than
+// a process that will not start.
+func New(cfg Config, logger *slog.Logger) *Server {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Server{
+		cfg:   cfg,
+		gh:    NewGitHub(cfg.APIBase, cfg.Token, cfg.Version),
+		log:   logger,
+		cache: make(map[string]cachedAsset),
+		now:   time.Now,
+	}
+}
+
+// Handler is the whole HTTP surface.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /{$}", s.handleIndex)
+	mux.HandleFunc("GET /{component}/stable/{asset}", s.handleAsset)
+	mux.HandleFunc("GET /", s.handleNotFound)
+	return s.withLogging(s.withRecovery(mux))
+}
+
+// Routes the server answers. They are the URLs the installer and the launcher
+// are built with, so they are not configurable per request.
+type routeInfo struct {
+	Path        string `json:"path"`
+	Component   string `json:"component"`
+	Repository  string `json:"repository"`
+	Tag         string `json:"tag"`
+	ContentType string `json:"contentType"`
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	routes := []routeInfo{
+		{Path: "/" + s.cfg.Launcher.Name + "/stable/" + s.cfg.Launcher.ManifestName,
+			Component: s.cfg.Launcher.Name, Repository: s.cfg.Launcher.Repo, Tag: s.cfg.Launcher.Tag,
+			ContentType: "application/json"},
+		{Path: "/" + s.cfg.Client.Name + "/stable/" + s.cfg.Client.ManifestName,
+			Component: s.cfg.Client.Name, Repository: s.cfg.Client.Repo, Tag: s.cfg.Client.Tag,
+			ContentType: "application/json"},
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"name":    "nebula-server",
+		"version": s.cfg.Version,
+		"routes":  routes,
+		"note":    "versioned packages are served at the same prefix, named by their release asset",
+	})
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":          "ok",
+		"version":         s.cfg.Version,
+		"publicBaseURL":   s.cfg.PublicBaseURL,
+		"tokenConfigured": s.cfg.Token != "",
+		"launcher": map[string]string{
+			"repo": s.cfg.Launcher.Repo,
+			"tag":  s.cfg.Launcher.Tag,
+		},
+		"client": map[string]string{
+			"repo": s.cfg.Client.Repo,
+			"tag":  s.cfg.Client.Tag,
+		},
+		"assetCacheTTL": s.cfg.AssetCacheTTL.String(),
+		"strictManifest": s.cfg.StrictManifestURL,
+	})
+}
+
+func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
+	s.writeError(w, r, newError(CodeNotFound, "no route for "+r.URL.Path, nil))
+}
+
+func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
+	component, ok := s.cfg.Component(r.PathValue("component"))
+	if !ok {
+		s.writeError(w, r, newError(CodeNotFound,
+			"unknown component "+strconv.Quote(r.PathValue("component"))+"; this server serves the launcher and the client", nil))
+		return
+	}
+	name := r.PathValue("asset")
+	kind, ok := allowedAsset(component, name)
+	if !ok {
+		s.writeError(w, r, newError(CodeNotFound,
+			fmt.Sprintf("%q is not an asset of the %s release", name, component.Name), nil))
+		return
+	}
+	asset, err := s.resolve(r.Context(), component, name)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if kind == kindManifest {
+		s.serveManifest(w, r, component, asset)
+		return
+	}
+	s.servePackage(w, r, component, asset)
+}
+
+const (
+	kindManifest = "manifest"
+	kindPackage  = "package"
+)
+
+// allowedAsset decides whether a requested name is something this component's
+// release is allowed to contain. It keeps the proxy from becoming a generic
+// GitHub asset reader: only the manifest and the component's own packages are
+// reachable.
+func allowedAsset(component Component, name string) (string, bool) {
+	if name == component.ManifestName {
+		return kindManifest, true
+	}
+	prefix := "nebula-" + component.Name + "-"
+	if strings.HasPrefix(name, prefix) && strings.HasSuffix(strings.ToLower(name), ".zip") && validAssetName(name) {
+		return kindPackage, true
+	}
+	return "", false
+}
+
+// validAssetName keeps a path segment to characters a release asset name uses,
+// so nothing surprising reaches the GitHub URL.
+func validAssetName(name string) bool {
+	if len(name) == 0 || len(name) > 128 {
+		return false
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-', r == '_', r == '.', r == '+':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// resolve returns the asset, reusing a cached id for AssetCacheTTL.
+//
+// The cache holds only the asset's identity, never its bytes: the download is
+// always a fresh stream from GitHub.
+func (s *Server) resolve(ctx context.Context, component Component, name string) (*Asset, error) {
+	key := component.Name + "/" + component.Tag + "/" + name
+	now := s.now()
+
+	s.mu.RLock()
+	entry, ok := s.cache[key]
+	s.mu.RUnlock()
+	if ok && s.cfg.AssetCacheTTL > 0 && now.Sub(entry.fetched) < s.cfg.AssetCacheTTL {
+		asset := entry.asset
+		return &asset, nil
+	}
+
+	asset, err := s.gh.Resolve(ctx, component.Repo, component.Tag, name)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.cache[key] = cachedAsset{asset: *asset, fetched: now}
+	s.mu.Unlock()
+	s.log.Info("resolved release asset",
+		"component", component.Name, "repo", component.Repo, "tag", component.Tag,
+		"asset", name, "size", asset.Size)
+	return asset, nil
+}
+
+// manifestDoc is the part of a signed manifest the server inspects. The bytes
+// are still served verbatim: nothing here is re-serialised.
+type manifestDoc struct {
+	Schema    int    `json:"schema"`
+	Component string `json:"component"`
+	Version   string `json:"version"`
+	Package   struct {
+		URL  string `json:"url"`
+		Size int64  `json:"size"`
+	} `json:"package"`
+}
+
+// serveManifest proxies the signed manifest unchanged, after checking that it
+// is the document this route is supposed to serve.
+//
+// The bytes are what the signature covers, so they are written exactly as GitHub
+// stored them: the server has no key and must never re-sign or re-serialise.
+func (s *Server) serveManifest(w http.ResponseWriter, r *http.Request, component Component, asset *Asset) {
+	resp, err := s.gh.Open(r.Context(), asset.URL, "")
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		s.writeError(w, r, upstreamError(resp, component, asset.Name))
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1))
+	if err != nil {
+		s.writeError(w, r, newError(CodeUpstream, "the manifest download failed", err))
+		return
+	}
+	if len(body) > maxManifestBytes {
+		s.writeError(w, r, newError(CodeManifestInvalid, "the published manifest is larger than 2 MiB", nil))
+		return
+	}
+	doc, err := s.inspectManifest(component, body)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Header().Set("Cache-Control", "no-cache, must-revalidate")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Nebula-Component", component.Name)
+	w.Header().Set("X-Nebula-Version", doc.Version)
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+	if _, err := w.Write(body); err != nil {
+		s.log.Debug("manifest write failed", "component", component.Name, "err", err)
+	}
+}
+
+// inspectManifest checks that the bytes really are this component's manifest and
+// that its package URL points at this server.
+func (s *Server) inspectManifest(component Component, body []byte) (*manifestDoc, error) {
+	var doc manifestDoc
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, newError(CodeManifestInvalid, "the published manifest is not valid JSON", err)
+	}
+	if doc.Schema < 2 {
+		return nil, newError(CodeManifestInvalid,
+			fmt.Sprintf("the published manifest has schema %d; this server expects 2", doc.Schema), nil)
+	}
+	if !strings.EqualFold(doc.Component, component.Name) {
+		return nil, newError(CodeManifestComponent,
+			fmt.Sprintf("the release in %s publishes a %q manifest, but this route serves the %q",
+				component.Repo, doc.Component, component.Name), nil)
+	}
+	if !strings.HasPrefix(strings.ToLower(doc.Package.URL), "https://") {
+		return nil, newError(CodeManifestInvalid,
+			"the manifest's package URL is not https", nil)
+	}
+	if s.cfg.PublicBaseURL != "" && !strings.HasPrefix(doc.Package.URL, s.cfg.PublicBaseURL+"/") {
+		detail := fmt.Sprintf("the manifest's package URL is %s, which is not under %s; "+
+			"the release was signed with a different public base URL, so clients would download from elsewhere",
+			doc.Package.URL, s.cfg.PublicBaseURL)
+		if s.cfg.StrictManifestURL {
+			return nil, newError(CodeManifestURL, detail, nil)
+		}
+		s.log.Warn("manifest package URL is not on this server", "component", component.Name, "url", doc.Package.URL)
+	}
+	return &doc, nil
+}
+
+// servePackage streams a release asset to the client, forwarding a Range request
+// so a download can be resumed.
+func (s *Server) servePackage(w http.ResponseWriter, r *http.Request, component Component, asset *Asset) {
+	rangeHeader := r.Header.Get("Range")
+
+	if r.Method == http.MethodHead {
+		size := asset.Size
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", asset.Name))
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	resp, err := s.gh.Open(r.Context(), asset.URL, rangeHeader)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusPartialContent:
+	case http.StatusRequestedRangeNotSatisfiable:
+		copyIfSet(w.Header(), resp.Header, "Content-Range")
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		return
+	default:
+		s.writeError(w, r, upstreamError(resp, component, asset.Name))
+		return
+	}
+
+	copyIfSet(w.Header(), resp.Header, "Content-Length")
+	copyIfSet(w.Header(), resp.Header, "Content-Range")
+	copyIfSet(w.Header(), resp.Header, "ETag")
+	copyIfSet(w.Header(), resp.Header, "Last-Modified")
+	if w.Header().Get("Accept-Ranges") == "" {
+		w.Header().Set("Accept-Ranges", "bytes")
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", asset.Name))
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Nebula-Component", component.Name)
+	w.WriteHeader(resp.StatusCode)
+
+	if err := stream(w, resp.Body); err != nil {
+		// The status is already sent, so the only honest signal left is the
+		// server log; the client sees a truncated body and retries.
+		s.log.Warn("package stream ended early",
+			"component", component.Name, "asset", asset.Name, "err", err)
+	}
+}
+
+// stream copies the asset to the client with a fixed buffer and a periodic
+// flush. Nothing is buffered beyond one chunk, so memory per download is flat
+// and the transfer runs at whatever the client's line allows.
+func stream(w http.ResponseWriter, src io.Reader) error {
+	flusher, _ := w.(http.Flusher)
+	buf := make([]byte, copyBuffer)
+	sinceFlush := 0
+	for {
+		n, readErr := src.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			sinceFlush += n
+			if flusher != nil && sinceFlush >= flushEvery {
+				flusher.Flush()
+				sinceFlush = 0
+			}
+		}
+		if readErr == io.EOF {
+			return nil
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
+}
+
+// upstreamError maps a non-2xx asset answer to a client-facing error.
+func upstreamError(resp *http.Response, component Component, name string) error {
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return githubAuthError(resp, component.Repo)
+	case http.StatusNotFound:
+		return newError(CodeNotFound,
+			fmt.Sprintf("asset %q is no longer part of the %s release", name, component.Name), nil)
+	default:
+		return newError(CodeGitHubError,
+			fmt.Sprintf("GitHub answered HTTP %d while reading %s", resp.StatusCode, name), nil)
+	}
+}
+
+// copyIfSet copies one header when the upstream set it.
+func copyIfSet(dst, src http.Header, name string) {
+	if value := src.Get(name); value != "" {
+		dst.Set(name, value)
+	}
+}
+
+// writeJSON writes a small JSON answer.
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	body, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		http.Error(w, "{}", http.StatusInternalServerError)
+		return
+	}
+	body = append(body, '\n')
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+// writeError sends the JSON error body and the X-Nebula-Error code.
+func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	e := asError(err)
+	logArgs := []any{
+		"method", r.Method,
+		"path", r.URL.Path,
+		"code", e.Code,
+		"status", e.Status,
+		"detail", e.Detail,
+	}
+	if e.Err != nil {
+		logArgs = append(logArgs, "err", e.Err.Error())
+	}
+	if e.Status >= 500 {
+		s.log.Error("request failed", logArgs...)
+	} else {
+		s.log.Warn("request rejected", logArgs...)
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Nebula-Error", e.Code)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	body, marshalErr := json.Marshal(struct {
+		Error  string `json:"error"`
+		Detail string `json:"detail"`
+	}{Error: e.Code, Detail: e.Detail})
+	if marshalErr != nil {
+		http.Error(w, `{"error":"internal"}`, http.StatusInternalServerError)
+		return
+	}
+	body = append(body, '\n')
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(e.Status)
+	_, _ = w.Write(body)
+}
+
+// withRecovery turns a panic into a 500 instead of a dropped connection.
+func (s *Server) withRecovery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if v := recover(); v != nil {
+				s.log.Error("panic while serving", "path", r.URL.Path, "panic", fmt.Sprint(v))
+				s.writeError(w, r, &Error{Code: CodeUpstream, Status: http.StatusInternalServerError,
+					Detail: "internal error"})
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// statusRecorder remembers what was sent, for the access log.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+	bytes  int64
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	r.status = status
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(p []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	n, err := r.ResponseWriter.Write(p)
+	r.bytes += int64(n)
+	return n, err
+}
+
+// Flush keeps the streaming path working through the recorder.
+func (r *statusRecorder) Flush() {
+	if flusher, ok := r.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+// withLogging records one line per request: method, path, status, bytes, time.
+func (s *Server) withLogging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		recorder := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(recorder, r)
+		status := recorder.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		level := slog.LevelInfo
+		if status >= 500 {
+			level = slog.LevelError
+		} else if status >= 400 {
+			level = slog.LevelWarn
+		}
+		if s.log.Enabled(r.Context(), level) {
+			s.log.Log(r.Context(), level, "request",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", status,
+				"bytes", recorder.bytes,
+				"duration", time.Since(started).Round(time.Millisecond).String(),
+				"range", r.Header.Get("Range"),
+			)
+		}
+	})
+}
