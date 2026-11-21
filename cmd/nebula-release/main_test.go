@@ -14,7 +14,7 @@ import (
 )
 
 func TestValidKeyID(t *testing.T) {
-	for _, id := range []string{"nebula-release-1", "key_2", "A1"} {
+	for _, id := range []string{"launcher-release-1", "client-release-1", "key_2", "A1"} {
 		if err := validKeyID(id); err != nil {
 			t.Errorf("validKeyID(%q) = %v, want nil", id, err)
 		}
@@ -54,10 +54,10 @@ func TestSplitList(t *testing.T) {
 
 func TestBytesLabel(t *testing.T) {
 	cases := map[int64]string{
-		512:        "512 B",
-		2048:       "2.0 KB",
-		5 << 20:    "5.0 MB",
-		3 << 30:    "3.0 GB",
+		512:     "512 B",
+		2048:    "2.0 KB",
+		5 << 20: "5.0 MB",
+		3 << 30: "3.0 GB",
 	}
 	for in, want := range cases {
 		if got := bytesLabel(in); got != want {
@@ -66,7 +66,28 @@ func TestBytesLabel(t *testing.T) {
 	}
 }
 
-func TestBuildProducesVerifiableRelease(t *testing.T) {
+func TestResolveComponent(t *testing.T) {
+	name, entry, err := resolveComponent("LAUNCHER", "")
+	if err != nil || name != manifest.ComponentLauncher || entry != "Nebula.exe" {
+		t.Fatalf("launcher default: %q %q %v", name, entry, err)
+	}
+	if _, _, err := resolveComponent("launcher", "Other.exe"); err != nil {
+		t.Fatalf("an explicit launcher entrypoint must be kept: %v", err)
+	}
+	name, entry, err = resolveComponent("client", "")
+	if err != nil || name != manifest.ComponentClient || entry != "" {
+		t.Fatalf("client: %q %q %v", name, entry, err)
+	}
+	// A client release is a mod jar and must not claim to be executable.
+	if _, _, err := resolveComponent("client", "Nebula.exe"); err == nil {
+		t.Fatal("a client release with an entrypoint must be refused")
+	}
+	if _, _, err := resolveComponent("installer", ""); err == nil {
+		t.Fatal("an unknown component must be refused")
+	}
+}
+
+func TestBuildProducesVerifiableLauncherRelease(t *testing.T) {
 	dir := t.TempDir()
 	payload := filepath.Join(dir, "payload")
 	if err := os.MkdirAll(payload, 0o755); err != nil {
@@ -87,14 +108,16 @@ func TestBuildProducesVerifiableRelease(t *testing.T) {
 		"-src", payload,
 		"-out", out,
 		"-version", "1.2.3",
-		"-base-url", "https://example.invalid/releases/download/v1.2.3",
+		"-component", "launcher",
+		"-base-url", "https://example.invalid/releases/download/launcher-stable",
 		"-key", keyPath,
+		"-key-id", "launcher-release-1",
 		"-released-at", "2025-03-01T12:00:00Z",
 	}); err != nil {
 		t.Fatalf("cmdBuild: %v", err)
 	}
 
-	data, err := os.ReadFile(filepath.Join(out, "manifest.json"))
+	data, err := os.ReadFile(filepath.Join(out, "launcher-manifest.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,10 +125,13 @@ func TestBuildProducesVerifiableRelease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the produced manifest does not validate: %v", err)
 	}
-	if m.Version != "1.2.3" {
-		t.Fatalf("version = %q", m.Version)
+	if m.Version != "1.2.3" || m.NormalizedComponent() != manifest.ComponentLauncher {
+		t.Fatalf("version/component = %q/%q", m.Version, m.Component)
 	}
-	if want := "https://example.invalid/releases/download/v1.2.3/nebula-client-1.2.3.zip"; m.Package.URL != want {
+	if m.Entrypoint != "Nebula.exe" {
+		t.Fatalf("entrypoint = %q", m.Entrypoint)
+	}
+	if want := "https://example.invalid/releases/download/launcher-stable/nebula-launcher-1.2.3.zip"; m.Package.URL != want {
 		t.Fatalf("package url = %q, want %q", m.Package.URL, want)
 	}
 	if !m.ReleasedAt.Equal(m.ReleasedAt.UTC()) || m.ReleasedAt.Year() != 2025 {
@@ -120,7 +146,7 @@ func TestBuildProducesVerifiableRelease(t *testing.T) {
 		t.Fatalf("the produced signature does not verify: %v", err)
 	}
 
-	zipPath := filepath.Join(out, "nebula-client-1.2.3.zip")
+	zipPath := filepath.Join(out, "nebula-launcher-1.2.3.zip")
 	sum, err := verify.SHA256File(zipPath)
 	if err != nil {
 		t.Fatal(err)
@@ -134,6 +160,54 @@ func TestBuildProducesVerifiableRelease(t *testing.T) {
 	}
 	if info.Size() != m.Package.Size {
 		t.Fatalf("size = %d, manifest says %d", info.Size(), m.Package.Size)
+	}
+}
+
+func TestBuildProducesAClientReleaseWithoutAnEntrypoint(t *testing.T) {
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "pkg")
+	if err := os.MkdirAll(filepath.Join(pkg, "mods"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkg, "mods", "NebulaClient-1.0.0.jar"), []byte("jar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	seed, _ := signing.NewKeyPair()
+	keyPath := filepath.Join(dir, "client.key")
+	if err := os.WriteFile(keyPath, []byte(base64.StdEncoding.EncodeToString(seed)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out := filepath.Join(dir, "dist")
+	if err := cmdBuild([]string{
+		"-src", pkg,
+		"-out", out,
+		"-version", "1.0.0",
+		"-component", "client",
+		"-base-url", "https://example.invalid/releases/download/client-stable",
+		"-key", keyPath,
+		"-key-id", "client-release-1",
+	}); err != nil {
+		t.Fatalf("cmdBuild: %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(out, "client-manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Parse(data)
+	if err != nil {
+		t.Fatalf("the produced client manifest does not validate: %v", err)
+	}
+	if m.NormalizedComponent() != manifest.ComponentClient {
+		t.Fatalf("component = %q", m.Component)
+	}
+	if m.Entrypoint != "" {
+		t.Fatalf("a client manifest must not carry an entrypoint, got %q", m.Entrypoint)
+	}
+	if _, err := os.Stat(filepath.Join(out, "nebula-client-1.0.0.zip")); err != nil {
+		t.Fatalf("the client archive was not produced: %v", err)
 	}
 }
 
@@ -157,11 +231,12 @@ func TestBuildRefusesArchiveWithoutEntrypoint(t *testing.T) {
 		"-src", payload,
 		"-out", filepath.Join(dir, "dist"),
 		"-version", "1.2.3",
-		"-base-url", "https://example.invalid/releases/download/v1.2.3",
+		"-component", "launcher",
+		"-base-url", "https://example.invalid/releases/download/launcher-stable",
 		"-key", keyPath,
 	})
 	if err == nil {
-		t.Fatal("a package without the entrypoint must not be published")
+		t.Fatal("a launcher package without the entrypoint must not be published")
 	}
 	if !strings.Contains(err.Error(), "entrypoint") {
 		t.Fatalf("error = %v, want it to mention the entrypoint", err)

@@ -74,6 +74,7 @@ func newRelease(t *testing.T) *release {
 
 	rel.man = &manifest.Manifest{
 		Schema:     manifest.SupportedSchema,
+		Component:  manifest.ComponentLauncher,
 		Channel:    config.Channel,
 		Version:    "1.4.2",
 		ReleasedAt: time.Date(2025, time.March, 1, 12, 0, 0, 0, time.UTC),

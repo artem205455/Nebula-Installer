@@ -1,17 +1,17 @@
-// Command nebula-release packs, signs and verifies Nebula Client releases.
+// Command nebula-release packs, signs and verifies Nebula releases.
 //
-// It exists so the release pipeline never has to hand-roll packaging or
-// cryptography in YAML, and so the exact bytes that are signed can be produced
-// and checked locally by anyone with the repository.
+// It signs one component at a time. The launcher's release is produced by this
+// repository's release workflow; the client's release is produced by the client
+// repository's workflow, which uses this same tool so both manifests are signed
+// over byte-identical canonical documents.
 //
 // Commands:
 //
-//	nebula-release keygen        -out keys -key-id nebula-release-1
-//	nebula-release filemanifest  -src payload -client 1.0.0 -require Nebula.exe
-//	nebula-release pack          -src payload -version 1.0.0 -out dist
-//	nebula-release manifest      -package dist/payload.zip -version 1.0.0 -url https://... -key-env NEBULA_SIGNING_KEY
-//	nebula-release build         -src payload -version 1.0.0 -base-url https://... -key-env NEBULA_SIGNING_KEY
-//	nebula-release verify        -manifest dist/manifest.json -package dist/payload.zip -pubkey keys/nebula-release-1.pub
+//	nebula-release keygen    -out keys -key-id launcher-release-1
+//	nebula-release pack      -src payload -version 1.0.0 -out dist
+//	nebula-release manifest  -component launcher -package dist/x.zip -version 1.0.0 -url https://...
+//	nebula-release build     -component launcher -src payload -version 1.0.0 -base-url https://...
+//	nebula-release verify    -manifest dist/launcher-manifest.json -package dist/x.zip -pubkey keys/x.pub
 package main
 
 import (
@@ -29,7 +29,6 @@ import (
 
 	"github.com/nebula-client/installer/internal/archive"
 	"github.com/nebula-client/installer/internal/config"
-	"github.com/nebula-client/installer/internal/filemanifest"
 	"github.com/nebula-client/installer/internal/keys"
 	"github.com/nebula-client/installer/internal/manifest"
 	"github.com/nebula-client/installer/internal/pack"
@@ -46,8 +45,6 @@ func main() {
 	switch os.Args[1] {
 	case "keygen":
 		err = cmdKeygen(os.Args[2:])
-	case "filemanifest":
-		err = cmdFileManifest(os.Args[2:])
 	case "pack":
 		err = cmdPack(os.Args[2:])
 	case "manifest":
@@ -71,60 +68,43 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `nebula-release — Nebula Client release tool
+	fmt.Fprint(os.Stderr, `nebula-release — Nebula release tool
 
-  keygen        create an Ed25519 signing key pair
-  filemanifest  write nebula-files.json over an assembled payload
-  pack          build the reproducible release archive
-  manifest      sign a manifest for an existing archive
-  build         pack + manifest in one step
-  verify        verify a manifest and its archive
+  keygen    create an Ed25519 signing key pair
+  pack      build the reproducible release archive
+  manifest  sign a manifest for an existing archive
+  build     pack + manifest in one step
+  verify    verify a manifest and its archive
+
+Every manifest names its component (launcher or client); one component's release
+can never be published or accepted as the other's.
 
 Run "nebula-release <command> -h" for the flags of a command.
 `)
 }
 
-/* ---------- filemanifest ---------- */
-
-// cmdFileManifest writes the checksum manifest that ships inside the
-// installation. It runs after the launcher's and the client's artefacts have been
-// assembled into the payload and before the archive is packed, so the document
-// describes the tree that is actually installed.
-func cmdFileManifest(args []string) error {
-	fs := flag.NewFlagSet("filemanifest", flag.ContinueOnError)
-	src := fs.String("src", "payload", "payload folder whose files are described")
-	out := fs.String("out", "", "output file (default <src>/nebula-files.json)")
-	client := fs.String("client", "", "client version recorded in the document")
-	channel := fs.String("channel", config.Channel, "release channel recorded in the document")
-	excludes := fs.String("exclude", ".git/**,*.log,*.tmp,Thumbs.db,.DS_Store", "comma separated exclude patterns")
-	require := fs.String("require", config.DefaultEntrypoint,
-		"comma separated paths that must exist, e.g. Nebula.exe,mods/NebulaClient-1.0.0.jar")
-	if err := fs.Parse(args); err != nil {
-		return err
+// resolveComponent normalises -component and decides the entrypoint rule: a
+// launcher package is an application and must name one, a client package is a
+// mod jar and must not.
+func resolveComponent(component, entrypoint string) (string, string, error) {
+	name := strings.ToLower(strings.TrimSpace(component))
+	entry := strings.TrimSpace(entrypoint)
+	switch name {
+	case manifest.ComponentLauncher:
+		if entry == "" {
+			entry = config.DefaultEntrypoint
+		}
+	case manifest.ComponentClient:
+		if entry != "" {
+			return "", "", fmt.Errorf("a %s release must not name an entrypoint", manifest.ComponentClient)
+		}
+	default:
+		return "", "", fmt.Errorf("unknown component %q (expected %q or %q)",
+			component, manifest.ComponentLauncher, manifest.ComponentClient)
 	}
-	if strings.TrimSpace(*client) == "" {
-		return errors.New("filemanifest: -client is required")
-	}
-
-	result, err := filemanifest.Write(context.Background(), filemanifest.Options{
-		SourceDir: *src,
-		Output:    *out,
-		Client:    strings.TrimPrefix(*client, "v"),
-		Channel:   *channel,
-		Excludes:  splitList(*excludes),
-		Require:   splitList(*require),
-	})
-	if err != nil {
-		return err
-	}
-	total := int64(0)
-	for _, entry := range result.Files {
-		total += entry.Size
-	}
-	fmt.Printf("filemanifest: %d file(s), %s, client %s, channel %s\n",
-		len(result.Files), bytesLabel(total), result.Client, result.Channel)
-	return nil
+	return name, entry, nil
 }
+
 
 /* ---------- keygen ---------- */
 
@@ -225,8 +205,9 @@ func cmdPack(args []string) error {
 func cmdManifest(args []string) error {
 	fs := flag.NewFlagSet("manifest", flag.ContinueOnError)
 	version := fs.String("version", "", "release version")
+	component := fs.String("component", manifest.ComponentLauncher, "component: launcher or client")
 	channel := fs.String("channel", config.Channel, "release channel")
-	entrypoint := fs.String("entrypoint", config.DefaultEntrypoint, "launcher executable inside the package")
+	entrypoint := fs.String("entrypoint", "", "launcher executable inside the package (launcher only)")
 	packageURL := fs.String("url", "", "public https URL of the archive")
 	pkgPath := fs.String("package", "", "local archive, used for its size and SHA-256")
 	keyPath := fs.String("key", "", "Ed25519 private key file")
@@ -238,11 +219,15 @@ func cmdManifest(args []string) error {
 	encrypted := fs.Bool("encrypted", false, "the archive is AES-256-GCM sealed")
 	packageKeyID := fs.String("package-key-id", "", "key id of the AES key")
 	prefix := fs.String("prefix", "", "folder inside the archive, if it was packed with one")
-	out := fs.String("out", "dist/manifest.json", "output file")
+	out := fs.String("out", "", "output file (default dist/<component>-manifest.json)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
+	componentName, entryName, err := resolveComponent(*component, *entrypoint)
+	if err != nil {
+		return fmt.Errorf("manifest: %w", err)
+	}
 	info, err := statFile(*pkgPath)
 	if err != nil {
 		return fmt.Errorf("manifest: -package: %w", err)
@@ -251,8 +236,10 @@ func cmdManifest(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := requireEntrypoint(*pkgPath, *entrypoint, *prefix); err != nil {
-		return err
+	if componentName == manifest.ComponentLauncher {
+		if err := requireEntrypoint(*pkgPath, entryName, *prefix); err != nil {
+			return err
+		}
 	}
 	ts, err := parseTime(*releasedAt)
 	if err != nil {
@@ -265,11 +252,12 @@ func cmdManifest(args []string) error {
 
 	m := &manifest.Manifest{
 		Schema:            manifest.SupportedSchema,
+		Component:         componentName,
 		Channel:           *channel,
 		Version:           strings.TrimPrefix(*version, "v"),
 		ReleasedAt:        ts,
 		Notes:             *notes,
-		Entrypoint:        *entrypoint,
+		Entrypoint:        entryName,
 		RequiredInstaller: *minInstaller,
 		KeyID:             *keyID,
 		Package: manifest.Package{
@@ -288,10 +276,15 @@ func cmdManifest(args []string) error {
 	if err := signManifest(m, priv); err != nil {
 		return err
 	}
-	if err := writeManifest(*out, m); err != nil {
+	output := strings.TrimSpace(*out)
+	if output == "" {
+		output = filepath.Join("dist", componentName+"-manifest.json")
+	}
+	if err := writeManifest(output, m); err != nil {
 		return err
 	}
-	fmt.Printf("manifest: %s (version %s, package %s, sha256 %s)\n", *out, m.Version, bytesLabel(info.Size()), sum)
+	fmt.Printf("manifest: %s (%s %s, package %s, sha256 %s)\n",
+		output, m.Component, m.Version, bytesLabel(info.Size()), sum)
 	return nil
 }
 
@@ -302,8 +295,9 @@ func cmdBuild(args []string) error {
 	src := fs.String("src", "payload", "directory whose contents become the package")
 	outDir := fs.String("out", "dist", "output directory")
 	version := fs.String("version", "", "release version")
+	component := fs.String("component", manifest.ComponentLauncher, "component: launcher or client")
 	channel := fs.String("channel", config.Channel, "release channel")
-	entrypoint := fs.String("entrypoint", config.DefaultEntrypoint, "launcher executable inside the package")
+	entrypoint := fs.String("entrypoint", "", "launcher executable inside the package (launcher only)")
 	baseURL := fs.String("base-url", "", "public base URL the archive will be served from")
 	prefix := fs.String("prefix", "", "folder inside the archive")
 	mtime := fs.String("mtime", "", "RFC3339 timestamp stamped on every entry")
@@ -325,6 +319,10 @@ func cmdBuild(args []string) error {
 	if strings.TrimSpace(*baseURL) == "" {
 		return errors.New("build: -base-url is required")
 	}
+	componentName, entryName, err := resolveComponent(*component, *entrypoint)
+	if err != nil {
+		return fmt.Errorf("build: %w", err)
+	}
 	if err := os.MkdirAll(*outDir, 0o755); err != nil {
 		return err
 	}
@@ -341,7 +339,7 @@ func cmdBuild(args []string) error {
 		return err
 	}
 
-	fileName := fmt.Sprintf("nebula-client-%s.zip", strings.TrimPrefix(*version, "v"))
+	fileName := fmt.Sprintf("nebula-%s-%s.zip", componentName, strings.TrimPrefix(*version, "v"))
 	output := filepath.Join(*outDir, fileName)
 	if err := removeIfExists(output); err != nil {
 		return err
@@ -357,17 +355,20 @@ func cmdBuild(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := requireEntrypoint(zipRes.Path, *entrypoint, *prefix); err != nil {
-		return err
+	if componentName == manifest.ComponentLauncher {
+		if err := requireEntrypoint(zipRes.Path, entryName, *prefix); err != nil {
+			return err
+		}
 	}
 
 	m := &manifest.Manifest{
 		Schema:            manifest.SupportedSchema,
+		Component:         componentName,
 		Channel:           *channel,
 		Version:           strings.TrimPrefix(*version, "v"),
 		ReleasedAt:        released,
 		Notes:             *notes,
-		Entrypoint:        *entrypoint,
+		Entrypoint:        entryName,
 		RequiredInstaller: *minInstaller,
 		KeyID:             *keyID,
 		Package: manifest.Package{
@@ -386,19 +387,20 @@ func cmdBuild(args []string) error {
 	if err := signManifest(m, priv); err != nil {
 		return err
 	}
-	manifestPath := filepath.Join(*outDir, "manifest.json")
+	manifestPath := filepath.Join(*outDir, componentName+"-manifest.json")
 	if err := writeManifest(manifestPath, m); err != nil {
 		return err
 	}
 
 	return printJSON(map[string]any{
-		"version":   m.Version,
-		"channel":   m.Channel,
-		"archive":   zipRes.Path,
-		"size":      zipRes.Size,
-		"sha256":    zipRes.SHA256,
-		"files":     zipRes.Files,
-		"manifest":  manifestPath,
+		"component":  m.Component,
+		"version":    m.Version,
+		"channel":    m.Channel,
+		"archive":    zipRes.Path,
+		"size":       zipRes.Size,
+		"sha256":     zipRes.SHA256,
+		"files":      zipRes.Files,
+		"manifest":   manifestPath,
 		"packageURL": m.Package.URL,
 	})
 }
