@@ -45,11 +45,17 @@ func main() {
 		cfg.Listen = *listen
 	}
 	if *printConfig {
-		fmt.Printf("listen=%s\npublicBaseURL=%s\ntoken=%s\nlauncher=%s@%s\nclient=%s@%s\nassetCacheTTL=%s\nstrictManifest=%t\n",
-			cfg.Listen, cfg.PublicBaseURL, described(cfg.Token),
+		fmt.Printf("listen=%s\npublicBaseURL=%s\nserveComponent=%s\ntoken=%s\nlauncher=%s@%s\nclient=%s@%s\nassetCacheTTL=%s\nstrictManifest=%t\n",
+			cfg.Listen, cfg.PublicBaseURL, serving(cfg.ServeComponent), described(cfg.Token),
 			cfg.Launcher.Repo, cfg.Launcher.Tag, cfg.Client.Repo, cfg.Client.Tag,
 			cfg.AssetCacheTTL, cfg.StrictManifestURL)
 		return
+	}
+	// A typo in SERVE_COMPONENT would leave a healthy-looking instance serving
+	// nothing at all, so it stops the process instead of only a request.
+	if err := cfg.ValidateServeComponent(); err != nil {
+		logger.Error("cannot start", "err", err)
+		os.Exit(2)
 	}
 	if cfg.Token == "" {
 		logger.Warn("GITHUB_TOKEN is not set: every release request will answer 503 until it is")
@@ -75,6 +81,7 @@ func main() {
 	go func() {
 		logger.Info("nebula-server listening",
 			"addr", cfg.Listen, "version", version,
+			"serves", serving(cfg.ServeComponent),
 			"launcher", cfg.Launcher.Repo+"@"+cfg.Launcher.Tag,
 			"client", cfg.Client.Repo+"@"+cfg.Client.Tag,
 			"publicBaseURL", cfg.PublicBaseURL)
@@ -112,6 +119,14 @@ func described(secret string) string {
 		return "missing"
 	}
 	return fmt.Sprintf("configured (%d bytes)", len(secret))
+}
+
+// serving names what an instance answers for, in one word.
+func serving(component string) string {
+	if strings.TrimSpace(component) == "" {
+		return "launcher+client"
+	}
+	return strings.ToLower(strings.TrimSpace(component))
 }
 
 // probe asks a running server whether it is healthy, for container health checks

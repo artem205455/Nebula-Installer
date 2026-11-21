@@ -81,19 +81,22 @@ type routeInfo struct {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	routes := []routeInfo{
-		{Path: "/" + s.cfg.Launcher.Name + "/stable/" + s.cfg.Launcher.ManifestName,
-			Component: s.cfg.Launcher.Name, Repository: s.cfg.Launcher.Repo, Tag: s.cfg.Launcher.Tag,
-			ContentType: "application/json"},
-		{Path: "/" + s.cfg.Client.Name + "/stable/" + s.cfg.Client.ManifestName,
-			Component: s.cfg.Client.Name, Repository: s.cfg.Client.Repo, Tag: s.cfg.Client.Tag,
-			ContentType: "application/json"},
+	routes := make([]routeInfo, 0, 2)
+	for _, component := range s.cfg.components() {
+		routes = append(routes, routeInfo{
+			Path:        "/" + component.Name + "/stable/" + component.ManifestName,
+			Component:   component.Name,
+			Repository:  component.Repo,
+			Tag:         component.Tag,
+			ContentType: "application/json",
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name":    "nebula-server",
-		"version": s.cfg.Version,
-		"routes":  routes,
-		"note":    "versioned packages are served at the same prefix, named by their release asset",
+		"name":           "nebula-server",
+		"version":        s.cfg.Version,
+		"serveComponent": s.cfg.servedLabel(),
+		"routes":         routes,
+		"note":           "versioned packages are served at the same prefix, named by their release asset",
 	})
 }
 
@@ -102,6 +105,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":          "ok",
 		"version":         s.cfg.Version,
 		"publicBaseURL":   s.cfg.PublicBaseURL,
+		"serveComponent":  s.cfg.servedLabel(),
 		"tokenConfigured": s.cfg.Token != "",
 		"launcher": map[string]string{
 			"repo": s.cfg.Launcher.Repo,
@@ -124,7 +128,17 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	component, ok := s.cfg.Component(r.PathValue("component"))
 	if !ok {
 		s.writeError(w, r, newError(CodeNotFound,
-			"unknown component "+strconv.Quote(r.PathValue("component"))+"; this server serves the launcher and the client", nil))
+			"unknown component "+strconv.Quote(r.PathValue("component"))+
+				"; this server serves the launcher and the client", nil))
+		return
+	}
+	// One process per component is the deployed shape: the client's port must
+	// never answer for the launcher, or a wrong PUBLIC_BASE_URL in a launcher
+	// release would quietly install the wrong thing.
+	if !s.cfg.Serves(component.Name) {
+		s.writeError(w, r, newError(CodeNotServed, fmt.Sprintf(
+			"this instance serves the %s only; the %s has its own port",
+			s.cfg.servedLabel(), component.Name), nil))
 		return
 	}
 	name := r.PathValue("asset")
@@ -287,20 +301,45 @@ func (s *Server) inspectManifest(component Component, body []byte) (*manifestDoc
 			fmt.Sprintf("the release in %s publishes a %q manifest, but this route serves the %q",
 				component.Repo, doc.Component, component.Name), nil)
 	}
-	if !strings.HasPrefix(strings.ToLower(doc.Package.URL), "https://") {
-		return nil, newError(CodeManifestInvalid,
-			"the manifest's package URL is not https", nil)
-	}
-	if s.cfg.PublicBaseURL != "" && !strings.HasPrefix(doc.Package.URL, s.cfg.PublicBaseURL+"/") {
-		detail := fmt.Sprintf("the manifest's package URL is %s, which is not under %s; "+
-			"the release was signed with a different public base URL, so clients would download from elsewhere",
-			doc.Package.URL, s.cfg.PublicBaseURL)
-		if s.cfg.StrictManifestURL {
-			return nil, newError(CodeManifestURL, detail, nil)
-		}
-		s.log.Warn("manifest package URL is not on this server", "component", component.Name, "url", doc.Package.URL)
+	if err := s.checkPackageURL(component, doc.Package.URL); err != nil {
+		return nil, err
 	}
 	return &doc, nil
+}
+
+// checkPackageURL decides whether the signed package URL may be handed to a
+// client.
+//
+// A URL under this instance's own PUBLIC_BASE_URL is the operator's business,
+// whatever its scheme: that is the address this process is published at, and a
+// deployment without TLS in front of it is a decision, not a mistake the server
+// can make. Anything else has to be https, because the server cannot vouch for
+// a host it does not serve.
+func (s *Server) checkPackageURL(component Component, rawURL string) error {
+	url := strings.TrimSpace(rawURL)
+	base := s.cfg.PublicBaseURL
+	onThisServer := base != "" && (url == base || strings.HasPrefix(url, base+"/"))
+	if onThisServer {
+		return nil
+	}
+	if !strings.HasPrefix(strings.ToLower(url), "https://") {
+		return newError(CodeManifestInvalid, fmt.Sprintf(
+			"the manifest's package URL %q is neither https nor under this server's public base URL %q",
+			url, base), nil)
+	}
+	if base == "" {
+		// Nothing to compare against: PUBLIC_BASE_URL is unset, which /healthz
+		// already reports.
+		return nil
+	}
+	detail := fmt.Sprintf("the manifest's package URL is %s, which is not under %s; "+
+		"the release was signed with a different public base URL, so clients would download from elsewhere",
+		url, base)
+	if s.cfg.StrictManifestURL {
+		return newError(CodeManifestURL, detail, nil)
+	}
+	s.log.Warn("manifest package URL is not on this server", "component", component.Name, "url", url)
+	return nil
 }
 
 // servePackage streams a release asset to the client, forwarding a Range request

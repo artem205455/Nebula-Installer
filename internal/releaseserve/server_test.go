@@ -598,3 +598,268 @@ func TestConfigFromEnvDefaults(t *testing.T) {
 		t.Fatal("the installer is not served by this server")
 	}
 }
+
+/* ---------- one instance per component (ports 39080 and 39081) ---------- */
+
+func TestClientInstanceServesOnlyTheClient(t *testing.T) {
+	s := newTestServer(t, func(c *Config) { c.ServeComponent = "client" })
+
+	resp, body := get(t, s.http.URL+"/client/stable/client-manifest.json", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the client manifest must be served: %d (%s)", resp.StatusCode, body)
+	}
+	resp, body = get(t, s.http.URL+"/client/stable/nebula-client-1.0.0.zip", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the client package must be served: %d (%s)", resp.StatusCode, body)
+	}
+
+	before := atomic.LoadInt32(&s.fake.releaseHit)
+	for _, path := range []string{
+		"/launcher/stable/launcher-manifest.json",
+		"/launcher/stable/nebula-launcher-1.0.0.zip",
+	} {
+		resp, body = get(t, s.http.URL+path, nil)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s: status = %d, want 404 (%s)", path, resp.StatusCode, body)
+		}
+		if got := errorCode(resp); got != CodeNotServed {
+			t.Fatalf("%s: error code = %q, want %q", path, got, CodeNotServed)
+		}
+	}
+	if after := atomic.LoadInt32(&s.fake.releaseHit); after != before {
+		t.Fatalf("the launcher repository was asked about %d times by the client's instance", after-before)
+	}
+
+	// The index and /healthz say what this instance is, so two units on two
+	// ports can be told apart without reading the environment.
+	_, index := get(t, s.http.URL+"/", nil)
+	if strings.Contains(string(index), "/launcher/stable/") {
+		t.Fatalf("the client's instance advertises the launcher route: %s", index)
+	}
+	_, health := get(t, s.http.URL+"/healthz", nil)
+	if !strings.Contains(string(health), `"serveComponent": "client"`) {
+		t.Fatalf("health does not report the served component: %s", health)
+	}
+}
+
+func TestLauncherInstanceServesOnlyTheLauncher(t *testing.T) {
+	s := newTestServer(t, func(c *Config) { c.ServeComponent = "launcher" })
+
+	resp, body := get(t, s.http.URL+"/launcher/stable/launcher-manifest.json", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the launcher manifest must be served: %d (%s)", resp.StatusCode, body)
+	}
+	resp, body = get(t, s.http.URL+"/launcher/stable/nebula-launcher-1.0.0.zip", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the launcher package must be served: %d (%s)", resp.StatusCode, body)
+	}
+
+	before := atomic.LoadInt32(&s.fake.releaseHit)
+	for _, path := range []string{
+		"/client/stable/client-manifest.json",
+		"/client/stable/nebula-client-1.0.0.zip",
+	} {
+		resp, body = get(t, s.http.URL+path, nil)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s: status = %d, want 404 (%s)", path, resp.StatusCode, body)
+		}
+		if got := errorCode(resp); got != CodeNotServed {
+			t.Fatalf("%s: error code = %q, want %q", path, got, CodeNotServed)
+		}
+	}
+	if after := atomic.LoadInt32(&s.fake.releaseHit); after != before {
+		t.Fatalf("the client repository was asked about %d times by the launcher's instance", after-before)
+	}
+}
+
+func TestServeComponentMustNameAComponent(t *testing.T) {
+	cfg := Config{
+		Launcher: Component{Name: "launcher"},
+		Client:   Component{Name: "client"},
+	}
+	if err := cfg.ValidateServeComponent(); err != nil {
+		t.Fatalf("an instance with no SERVE_COMPONENT serves both: %v", err)
+	}
+	cfg.ServeComponent = "client"
+	if err := cfg.ValidateServeComponent(); err != nil {
+		t.Fatalf("client: %v", err)
+	}
+	for _, bad := range []string{"installer", "clients", "launcher-client"} {
+		cfg.ServeComponent = bad
+		if err := cfg.ValidateServeComponent(); err == nil {
+			t.Fatalf("%q must be refused at startup", bad)
+		}
+	}
+	cfg.ServeComponent = "CLIENT"
+	if err := cfg.ValidateServeComponent(); err != nil {
+		t.Fatalf("the value is case insensitive: %v", err)
+	}
+}
+
+func TestServeComponentComesFromTheEnvironment(t *testing.T) {
+	t.Setenv("SERVE_COMPONENT", "Client")
+	cfg := FromEnv("test")
+	if cfg.ServeComponent != "client" {
+		t.Fatalf("SERVE_COMPONENT = %q, want client", cfg.ServeComponent)
+	}
+	if !cfg.Serves("client") || cfg.Serves("launcher") {
+		t.Fatal("an instance with SERVE_COMPONENT=client must serve only the client")
+	}
+	t.Setenv("SERVE_COMPONENT", "")
+	cfg = FromEnv("test")
+	if !cfg.Serves("client") || !cfg.Serves("launcher") {
+		t.Fatal("an instance with no SERVE_COMPONENT serves both")
+	}
+}
+
+/* ---------- downloads: resume and repeat ---------- */
+
+func TestResumedDownloadReassemblesTheWholePackage(t *testing.T) {
+	s := newTestServer(t, nil)
+	url := s.http.URL + "/client/stable/nebula-client-1.0.0.zip"
+	want := s.fake.releases["artem205455/Nebula-Client@client-stable"].assets["nebula-client-1.0.0.zip"]
+
+	full, whole := get(t, url, nil)
+	if full.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d (%s)", full.StatusCode, whole)
+	}
+
+	split := len(want) / 2
+	first, head := get(t, url, map[string]string{"Range": fmt.Sprintf("bytes=0-%d", split-1)})
+	if first.StatusCode != http.StatusPartialContent {
+		t.Fatalf("first part: status = %d (%s)", first.StatusCode, head)
+	}
+	second, tail := get(t, url, map[string]string{"Range": fmt.Sprintf("bytes=%d-", split)})
+	if second.StatusCode != http.StatusPartialContent {
+		t.Fatalf("second part: status = %d (%s)", second.StatusCode, tail)
+	}
+	if got := string(head) + string(tail); got != string(whole) {
+		t.Fatalf("a resumed download reassembled to %q, want %q", got, whole)
+	}
+	if got := second.Header.Get("Content-Range"); got != fmt.Sprintf("bytes %d-%d/%d", split, len(want)-1, len(want)) {
+		t.Fatalf("second Content-Range = %q", got)
+	}
+}
+
+func TestRepeatedDownloadsAreIdentical(t *testing.T) {
+	s := newTestServer(t, nil)
+	url := s.http.URL + "/client/stable/nebula-client-1.0.0.zip"
+	_, first := get(t, url, nil)
+	_, second := get(t, url, nil)
+	if !bytes.Equal(first, second) {
+		t.Fatal("two downloads of the same release returned different bytes")
+	}
+	want := s.fake.releases["artem205455/Nebula-Client@client-stable"].assets["nebula-client-1.0.0.zip"]
+	if !bytes.Equal(first, want) {
+		t.Fatal("the download does not match the bytes GitHub holds")
+	}
+}
+
+/* ---------- the token never leaves the process ---------- */
+
+func TestTokenNeverAppearsInAResponse(t *testing.T) {
+	const token = "test-token"
+
+	cases := []struct {
+		name    string
+		arrange func(*testSetup)
+		path    string
+	}{
+		{"auth refused", func(s *testSetup) {
+			s.fake.status["artem205455/Nebula-Launcher@launcher-stable"] = http.StatusUnauthorized
+		}, "/launcher/stable/launcher-manifest.json"},
+		{"rate limited", func(s *testSetup) {
+			s.fake.status["artem205455/Nebula-Launcher@launcher-stable"] = http.StatusTooManyRequests
+			s.fake.rateLimit = true
+		}, "/launcher/stable/launcher-manifest.json"},
+		{"missing release", func(s *testSetup) {
+			delete(s.fake.releases, "artem205455/Nebula-Client@client-stable")
+		}, "/client/stable/client-manifest.json"},
+		{"missing asset", func(s *testSetup) {}, "/client/stable/nebula-client-9.9.9.zip"},
+		{"wrong component", func(s *testSetup) {
+			s.fake.releases["artem205455/Nebula-Launcher@launcher-stable"].assets["launcher-manifest.json"] =
+				manifest("client", "1.0.0", "https://nebula.test/client/stable/nebula-client-1.0.0.zip")
+		}, "/launcher/stable/launcher-manifest.json"},
+		{"not served here", func(s *testSetup) {}, "/client/stable/client-manifest.json"},
+		{"unknown route", func(s *testSetup) {}, "/nothing/here"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestServer(t, func(c *Config) {
+				if tc.name == "not served here" {
+					c.ServeComponent = "launcher"
+				}
+			})
+			tc.arrange(s)
+
+			resp, body := get(t, s.http.URL+tc.path, nil)
+			if resp.StatusCode < 400 {
+				t.Fatalf("status = %d, this case is supposed to fail (%s)", resp.StatusCode, body)
+			}
+			if strings.Contains(string(body), token) {
+				t.Fatalf("the body leaked the token: %s", body)
+			}
+			for name, values := range resp.Header {
+				for _, value := range values {
+					if strings.Contains(value, token) {
+						t.Fatalf("header %s leaked the token: %s", name, value)
+					}
+				}
+			}
+		})
+	}
+}
+
+/* ---------- a distribution server published without TLS ---------- */
+
+func TestManifestOnPlainHTTPInstanceIsAccepted(t *testing.T) {
+	// The deployed shape: PUBLIC_BASE_URL=http://151.115.98.31:39080, and the
+	// client release signed with that same base URL.
+	s := newTestServer(t, func(c *Config) {
+		c.ServeComponent = "client"
+		c.PublicBaseURL = "http://151.115.98.31:39080"
+		c.StrictManifestURL = true
+	})
+	s.fake.releases["artem205455/Nebula-Client@client-stable"].assets["client-manifest.json"] =
+		manifest("client", "1.0.0", "http://151.115.98.31:39080/client/stable/nebula-client-1.0.0.zip")
+
+	resp, body := get(t, s.http.URL+"/client/stable/client-manifest.json", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("a manifest under this instance's own base URL must be served: %d (%s)", resp.StatusCode, body)
+	}
+}
+
+func TestPlainHTTPPointingElsewhereIsRefused(t *testing.T) {
+	s := newTestServer(t, func(c *Config) {
+		c.PublicBaseURL = "http://151.115.98.31:39080"
+		// Strict on purpose: neither url below is on this server.
+		c.StrictManifestURL = true
+	})
+	// Plain http to a host that is not this server's base URL cannot be read
+	// outside TLS, so it is refused even when STRICT_MANIFEST_URL is off.
+	s.fake.releases["artem205455/Nebula-Client@client-stable"].assets["client-manifest.json"] =
+		manifest("client", "1.0.0", "http://elsewhere.test/client/stable/nebula-client-1.0.0.zip")
+
+	resp, body := get(t, s.http.URL+"/client/stable/client-manifest.json", nil)
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (%s)", resp.StatusCode, body)
+	}
+	if got := errorCode(resp); got != CodeManifestInvalid {
+		t.Fatalf("error code = %q, want %q", got, CodeManifestInvalid)
+	}
+}
+
+func TestPlainHTTPOffServerIsRefusedWithoutStrictMode(t *testing.T) {
+	s := newTestServer(t, func(c *Config) { c.StrictManifestURL = false })
+	s.fake.releases["artem205455/Nebula-Client@client-stable"].assets["client-manifest.json"] =
+		manifest("client", "1.0.0", "http://elsewhere.test/client/stable/nebula-client-1.0.0.zip")
+
+	resp, body := get(t, s.http.URL+"/client/stable/client-manifest.json", nil)
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502 (%s)", resp.StatusCode, body)
+	}
+	if got := errorCode(resp); got != CodeManifestInvalid {
+		t.Fatalf("error code = %q, want %q", got, CodeManifestInvalid)
+	}
+}
