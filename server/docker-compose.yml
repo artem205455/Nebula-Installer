@@ -1,25 +1,51 @@
-# nebula-server, for `docker compose -f server/docker-compose.yml up -d`
-# from the repository root.
+# The deployed shape: two instances of the same binary, one per component, on
+# the two public ports. Port 39079 (the installer's server) is not in this file
+# and is not touched by it.
 #
-# The port is published on the loopback only: put the reverse proxy in front of
-# it, which is where TLS terminates. Never publish 8080 to the internet directly.
+# From the repository root, once env/client.env and env/launcher.env exist:
+#
+#   docker compose -f server/docker-compose.yml up -d --build
+#
+# Both instances need the same GitHub token; neither can serve the other's
+# component, even when it is given the wrong PUBLIC_BASE_URL.
 services:
-  nebula-server:
+  nebula-client-server:
     build:
       context: ..
       dockerfile: server/Dockerfile
     image: nebula-server:latest
-    container_name: nebula-server
+    container_name: nebula-client-server
     restart: unless-stopped
     env_file:
-      - .env
+      - env/client.env
     ports:
-      - "127.0.0.1:8080:8080"
+      - "39080:39080"
     read_only: true
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "/usr/local/bin/nebula-server", "-healthcheck", "http://127.0.0.1:8080/healthz"]
+      test: ["CMD", "/usr/local/bin/nebula-server", "-healthcheck", "http://127.0.0.1:39080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  nebula-launcher-server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: nebula-server:latest
+    container_name: nebula-launcher-server
+    restart: unless-stopped
+    env_file:
+      - env/launcher.env
+    ports:
+      - "39081:39081"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/nebula-server", "-healthcheck", "http://127.0.0.1:39081/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3

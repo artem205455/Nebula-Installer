@@ -19,7 +19,9 @@ go build -trimpath -ldflags "-s -w -X main.version=$version" -o build/server/neb
 $env:GOOS = "windows"
 go build -trimpath -ldflags "-s -w -X main.version=$version" -o build/server/nebula-server.exe ./cmd/nebula-server
 
-Copy-Item server/README.md, server/.env.example build/server/
+Copy-Item server/README.md, server/DEPLOY-DEBIAN.md, server/.env.example build/server/
+Copy-Item server/env/client.env.example, server/env/launcher.env.example build/server/
+Copy-Item server/systemd/nebula-client-server.service, server/systemd/nebula-launcher-server.service build/server/
 
 $out = "dist/nebula-server-$version.zip"
 if (Test-Path $out) { Remove-Item $out }

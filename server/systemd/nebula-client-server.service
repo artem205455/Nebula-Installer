@@ -1,0 +1,60 @@
+# nebula-server, client instance — port 39080.
+#
+# Install as /etc/systemd/system/nebula-client-server.service, then
+#
+#   systemctl daemon-reload
+#   systemctl enable --now nebula-client-server
+#
+# Nothing secret is in this file: the token lives in /etc/nebula/client.env,
+# readable by root and the nebula group only. The port 39079 server that serves
+# the installer is a different process on a different port and is not touched.
+
+[Unit]
+Description=Nebula distribution server — client packages (port 39080)
+Documentation=https://github.com/artem205455/Nebula-Installer/blob/main/server/DEPLOY-DEBIAN.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nebula
+Group=nebula
+EnvironmentFile=/etc/nebula/client.env
+ExecStartPre=/usr/bin/test -r /etc/nebula/client.env
+ExecStart=/opt/nebula-server/nebula-server
+Restart=always
+RestartSec=5s
+
+# The binary is static, reads nothing from disk and writes nothing: it streams
+# from GitHub to the client. Everything below only removes what it could do if it
+# were ever compromised.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+
+# A download is as long as the player's line takes; the server itself has no
+# work to do but copy bytes.
+TimeoutStopSec=25s
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=nebula-client-server
+
+[Install]
+WantedBy=multi-user.target

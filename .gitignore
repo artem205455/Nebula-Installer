@@ -14,6 +14,11 @@ secrets/
 .env.*
 !/server/.env.example
 
+# The operator's environment files (the *.example files are committed, and are
+# the only ones with a placeholder instead of a token)
+/server/env/*.env
+!/server/env/*.env.example
+
 # Editor / OS noise
 .DS_Store
 Thumbs.db
