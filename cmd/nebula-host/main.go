@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -23,8 +22,8 @@ import (
 const version = "1.0.0"
 
 type instance struct {
-	name     string
-	listen   string
+	name      string
+	listen    string
 	publicURL string
 }
 
@@ -98,8 +97,14 @@ func main() {
 }
 
 func configuredInstances() ([]instance, error) {
-	clientPort := envPort("NEBULA_PORT_CLIENT", "39080")
-	launcherPort := envPort("NEBULA_PORT_LAUNCHER", "39081")
+	clientPort, err := envPort("NEBULA_PORT_CLIENT", "39080")
+	if err != nil {
+		return nil, err
+	}
+	launcherPort, err := envPort("NEBULA_PORT_LAUNCHER", "39081")
+	if err != nil {
+		return nil, err
+	}
 	if clientPort == launcherPort {
 		return nil, fmt.Errorf("client and launcher ports must be different")
 	}
@@ -123,16 +128,16 @@ func configuredInstances() ([]instance, error) {
 	}, nil
 }
 
-func envPort(name, fallback string) string {
+func envPort(name, fallback string) (string, error) {
 	value := strings.TrimSpace(os.Getenv(name))
 	if value == "" {
 		value = fallback
 	}
 	port, err := strconv.Atoi(value)
 	if err != nil || port < 1 || port > 65535 {
-		return "0"
+		return "", fmt.Errorf("%s must be a TCP port between 1 and 65535", name)
 	}
-	return strconv.Itoa(port)
+	return strconv.Itoa(port), nil
 }
 
 func envString(name, fallback string) string {
@@ -158,7 +163,3 @@ func logLevel() slog.Level {
 	}
 	return slog.LevelInfo
 }
-
-// Keep net imported as a compile-time check that the configured bind addresses
-// are valid before the server starts.
-var _ = net.ParseIP
