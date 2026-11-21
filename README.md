@@ -1,13 +1,16 @@
-# Nebula Client — Windows Installer
+# Nebula Installer — Windows
 
-The installer for Nebula Client: a small, self-contained Wails application that
-installs the Minecraft 1.8.9 Forge based client safely.
+The installer for **Nebula Launcher**: a small, self-contained Wails application.
+It puts `Nebula.exe` on disk, creates the shortcut and stops there.
 
-It is a real installer, not a mock-up. It fetches a signed release manifest over
-HTTPS, verifies the Ed25519 signature, downloads the package, checks its SHA-256,
-unpacks it with zip-slip and zip-bomb protection, commits it into the chosen
-folder, writes an installation record and creates a desktop shortcut. Every step
-reports real progress and can be cancelled.
+It is a real installer, not a mock-up. It fetches the launcher's signed manifest
+over HTTPS, verifies the Ed25519 signature, downloads the package, checks its
+SHA-256, unpacks it with zip-slip and zip-bomb protection, commits it into the
+chosen folder, writes an installation record and creates a desktop shortcut. Every
+step reports real progress and can be cancelled.
+
+It does **not** install the client, Java, Minecraft, Forge or a single game
+library. The launcher does all of that, and updates the client itself.
 
 ```
 +--------------------- 430 x 520, frameless ---------------------+
@@ -44,7 +47,6 @@ Three screens, nothing else:
 | Reinstall / repair over an existing installation | `internal/installer` |
 | Optional AES-256-GCM sealed packages | `internal/cryptogcm` |
 | Release packing, signing and verification tool | `cmd/nebula-release`, `internal/pack` |
-| Payload checksum manifest over the whole installed tree | `internal/filemanifest`, `nebula-release filemanifest` |
 | CI and release pipeline | `.github/workflows/` |
 
 Nothing in the UI thread blocks: `Start` returns immediately and the work runs in
@@ -53,19 +55,17 @@ a goroutine that talks to the frontend through Wails events.
 ## The three repositories
 
 Nebula is one product built from three independent repositories, and this one owns
-the installation:
+only the first step:
 
 | Component | Owns |
 | --- | --- |
-| **Nebula Installer** (this repository) | folder selection and preflight, the signed manifest, the download, SHA-256, safe extraction, the commit, the installation record, the shortcut, reinstall and repair |
-| **Nebula Launcher** | reading the installation, the file check, Java 8, preparing Minecraft 1.8.9 Forge, the argument list, starting and stopping the game, applying a signed update |
-| **Nebula Client** | the game interface: main menu, ClickGUI, HUD, profiles, settings, and its own runtime file check |
+| **Nebula Installer** (this repository) | folder selection and preflight, the launcher's signed manifest, the download, SHA-256, safe extraction, the commit, the installation record, the shortcut, reinstall and repair |
+| **Nebula Launcher** | installing and updating the client from its own signed manifest, the file check, Java 8, preparing Minecraft 1.8.9 Forge, the argument list, starting and stopping the game, its own updates |
+| **Nebula Client** | the game interface: main menu, ClickGUI, HUD, profiles, settings, and its own file check |
 
-The contract between them — versions, the install tree, `install.json`,
-`nebula-files.json`, the release manifest, the signature and the update rules — is
-written down in [Nebula-Launcher/docs/CONTRACT.md](https://github.com/artem205455/Nebula-Launcher/blob/main/docs/CONTRACT.md)
-and, for the install folder specifically, in
-[Nebula-Client/docs/INSTALL-LAYOUT.md](https://github.com/artem205455/Nebula-Client/blob/main/docs/INSTALL-LAYOUT.md).
+The contract between them — versions, the two manifests, the two key ids, the
+install folder, the game directory, the client record and the update rules — is
+written down in [Nebula-Launcher/docs/CONTRACT.md](https://github.com/artem205455/Nebula-Launcher/blob/main/docs/CONTRACT.md).
 This repository's copy of the pieces it produces is
 [docs/MANIFEST.md](docs/MANIFEST.md) and [docs/SIGNING.md](docs/SIGNING.md).
 
