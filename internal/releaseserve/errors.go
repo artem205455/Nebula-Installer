@@ -15,6 +15,10 @@ const (
 	CodeNotConfigured = "server_not_configured"
 	// CodeNotFound means the route, the asset name or the release is unknown.
 	CodeNotFound = "not_published"
+	// CodeNotServed means the component exists but this instance does not serve
+	// it: the launcher and the client run as separate processes on separate
+	// ports, and neither answers for the other.
+	CodeNotServed = "component_not_served"
 	// CodeGitHubAuth means GitHub refused the token (401/403).
 	CodeGitHubAuth = "github_auth"
 	// CodeGitHubRateLimited means the token's rate limit is exhausted.
@@ -69,7 +73,7 @@ func statusFor(code string) int {
 	switch code {
 	case CodeNotConfigured:
 		return http.StatusServiceUnavailable
-	case CodeNotFound:
+	case CodeNotFound, CodeNotServed:
 		return http.StatusNotFound
 	case CodeGitHubUnreachable:
 		return http.StatusGatewayTimeout

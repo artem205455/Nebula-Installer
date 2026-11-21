@@ -1,0 +1,54 @@
+# nebula-server, launcher instance — port 39081.
+#
+# Install as /etc/systemd/system/nebula-launcher-server.service, then
+#
+#   systemctl daemon-reload
+#   systemctl enable --now nebula-launcher-server
+#
+# The two instances share one binary and differ only in SERVE_COMPONENT, LISTEN
+# and PUBLIC_BASE_URL. Neither port answers for the other's component.
+
+[Unit]
+Description=Nebula distribution server — launcher packages (port 39081)
+Documentation=https://github.com/artem205455/Nebula-Installer/blob/main/server/DEPLOY-DEBIAN.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nebula
+Group=nebula
+EnvironmentFile=/etc/nebula/launcher.env
+ExecStartPre=/usr/bin/test -r /etc/nebula/launcher.env
+ExecStart=/opt/nebula-server/nebula-server
+Restart=always
+RestartSec=5s
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+
+TimeoutStopSec=25s
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=nebula-launcher-server
+
+[Install]
+WantedBy=multi-user.target

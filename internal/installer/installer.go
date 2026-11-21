@@ -79,6 +79,11 @@ type Options struct {
 	SkipSignature bool
 	// AllowInsecure permits plain http downloads (tests, local mirrors).
 	AllowInsecure bool
+	// AllowHTTPHosts lists the "host:port" values for which plain http is
+	// accepted while AllowInsecure is false. Empty means config.PlainHTTPHosts(),
+	// the host of the manifest URL this build was given; anything else in a
+	// manifest is refused.
+	AllowHTTPHosts []string
 	// HTTPClient is shared by the manifest request and the download.
 	HTTPClient *http.Client
 	// PackageKey resolves the AES-256-GCM key for an encrypted package.
@@ -205,6 +210,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	dl, err := download.Fetch(dlCtx, m.Package.URL, packagePath, download.Options{
 		Client:           opt.HTTPClient,
 		AllowInsecure:    opt.AllowInsecure,
+		AllowHTTPHosts:   opt.AllowHTTPHosts,
 		Retries:          config.DownloadRetries,
 		RetryDelay:       config.RetryBaseDelay,
 		ExpectedSize:     m.Package.Size,
@@ -379,6 +385,9 @@ func (o *Options) applyDefaults() {
 	if o.PackageKey == nil {
 		o.PackageKey = DefaultPackageKey
 	}
+	if o.AllowHTTPHosts == nil {
+		o.AllowHTTPHosts = config.PlainHTTPHosts()
+	}
 	if o.HTTPClient == nil {
 		o.HTTPClient = &http.Client{
 			Transport: &http.Transport{
@@ -419,7 +428,13 @@ func fetchManifest(ctx context.Context, opt *Options) (*manifest.Manifest, error
 		return nil, fmt.Errorf("%w: cannot read the manifest: %w", ErrNetwork, err)
 	}
 
-	m, err := manifest.Parse(body)
+	m, err := manifest.ParseWithPolicy(body, manifest.Policy{
+		AllowHTTPHosts: opt.AllowHTTPHosts,
+		// AllowInsecure already permits any plain http download for tests and
+		// local mirrors, so the manifest's scheme check follows it. A release
+		// build never sets it.
+		AllowAnyHTTP: opt.AllowInsecure,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrManifest, err)
 	}

@@ -118,8 +118,15 @@ func (m *Manifest) NormalizedComponent() string {
 	return strings.ToLower(strings.TrimSpace(m.Component))
 }
 
-// Parse decodes and validates a manifest document.
+// Parse decodes and validates a manifest document. Plain http package URLs are
+// refused; see ParseWithPolicy for the one exception.
 func Parse(data []byte) (*Manifest, error) {
+	return ParseWithPolicy(data, Policy{})
+}
+
+// ParseWithPolicy decodes and validates a manifest document against a transport
+// policy.
+func ParseWithPolicy(data []byte, policy Policy) (*Manifest, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, errors.New("manifest is empty")
 	}
@@ -128,15 +135,52 @@ func Parse(data []byte) (*Manifest, error) {
 	if err := dec.Decode(&m); err != nil {
 		return nil, fmt.Errorf("manifest is not valid JSON: %w", err)
 	}
-	if err := m.Validate(); err != nil {
+	if err := m.ValidateWithPolicy(policy); err != nil {
 		return nil, err
 	}
 	return &m, nil
 }
 
+// Policy is the transport rule a manifest is checked against. The zero value —
+// https only — is what every caller gets unless it says otherwise.
+//
+// AllowHTTPHosts exists for one case: a distribution server that is published
+// without TLS, whose address the build already carries. The hosts come from the
+// build's configuration, never from the document being checked, so a manifest
+// cannot widen its own permissions even when its signature is genuine.
+type Policy struct {
+	// AllowHTTPHosts lists "host" or "host:port" values for which a plain http
+	// package URL is accepted.
+	AllowHTTPHosts []string
+	// AllowAnyHTTP disables the scheme check altogether. Only a dev build or a
+	// test sets it, through the same flag that already lets those download over
+	// plain http; a release build never does.
+	AllowAnyHTTP bool
+}
+
+// AllowsHTTP reports whether plain http to host is accepted.
+func (p Policy) AllowsHTTP(host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return false
+	}
+	for _, allowed := range p.AllowHTTPHosts {
+		if strings.EqualFold(strings.TrimSpace(allowed), host) {
+			return true
+		}
+	}
+	return false
+}
+
 // Validate enforces every invariant, including a well formed signature.
 func (m *Manifest) Validate() error {
-	if err := m.ValidateContent(); err != nil {
+	return m.ValidateWithPolicy(Policy{})
+}
+
+// ValidateWithPolicy enforces every invariant, including a well formed
+// signature, against a transport policy.
+func (m *Manifest) ValidateWithPolicy(policy Policy) error {
+	if err := m.ValidateContentWithPolicy(policy); err != nil {
 		return err
 	}
 	return m.validateSignature()
@@ -145,6 +189,12 @@ func (m *Manifest) Validate() error {
 // ValidateContent checks everything except the signature. The release tool uses
 // it before signing, when the signature field is still empty.
 func (m *Manifest) ValidateContent() error {
+	return m.ValidateContentWithPolicy(Policy{})
+}
+
+// ValidateContentWithPolicy checks everything except the signature, against a
+// transport policy.
+func (m *Manifest) ValidateContentWithPolicy(policy Policy) error {
 	if m == nil {
 		return errors.New("manifest is nil")
 	}
@@ -177,7 +227,7 @@ func (m *Manifest) ValidateContent() error {
 	if m.ReleasedAt.IsZero() {
 		return errors.New("manifest has no release date")
 	}
-	return m.Package.Validate()
+	return m.Package.ValidateWithPolicy(policy)
 }
 
 func (m *Manifest) validateSignature() error {
@@ -195,13 +245,27 @@ func (m *Manifest) validateSignature() error {
 	return nil
 }
 
-// Validate enforces the invariants of a package description.
+// Validate enforces the invariants of a package description, https only.
 func (p Package) Validate() error {
+	return p.ValidateWithPolicy(Policy{})
+}
+
+// ValidateWithPolicy enforces the invariants of a package description against a
+// transport policy.
+func (p Package) ValidateWithPolicy(policy Policy) error {
 	u, err := url.Parse(strings.TrimSpace(p.URL))
 	if err != nil {
 		return fmt.Errorf("package url is invalid: %w", err)
 	}
-	if !strings.EqualFold(u.Scheme, "https") {
+	switch {
+	case policy.AllowAnyHTTP:
+	case strings.EqualFold(u.Scheme, "https"):
+	case strings.EqualFold(u.Scheme, "http"):
+		if !policy.AllowsHTTP(u.Host) {
+			return fmt.Errorf("package url must use https, got %q on %q, "+
+				"which is not this build's distribution host", u.Scheme, u.Host)
+		}
+	default:
 		return fmt.Errorf("package url must use https, got %q", u.Scheme)
 	}
 	if u.Host == "" {

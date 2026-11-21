@@ -57,9 +57,14 @@ type Options struct {
 	// Client is the HTTP client to use. A default with no overall timeout is
 	// created when nil, because the caller's context carries the deadline.
 	Client *http.Client
-	// AllowInsecure permits plain http. It exists for tests and local mirrors
-	// only; release builds never set it.
+	// AllowInsecure permits plain http to any host. It exists for tests and
+	// local mirrors only; release builds never set it.
 	AllowInsecure bool
+	// AllowHTTPHosts lists the "host" or "host:port" values for which plain http
+	// is accepted while AllowInsecure is false. It is filled from the build's own
+	// distribution address, so a downloaded URL — which a manifest supplies —
+	// cannot decide for itself that it may be read without TLS.
+	AllowHTTPHosts []string
 	// Retries is the number of extra attempts after a transient failure.
 	Retries int
 	// RetryDelay is the base backoff, doubled on every attempt.
@@ -89,7 +94,7 @@ type Result struct {
 func Fetch(ctx context.Context, rawURL, dst string, opts Options) (*Result, error) {
 	opts.applyDefaults()
 
-	u, err := validateURL(rawURL, opts.AllowInsecure)
+	u, err := validateURL(rawURL, opts.AllowInsecure, opts.AllowHTTPHosts)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +202,7 @@ func attemptFetch(ctx context.Context, rawURL, dst string, opts Options) (*Resul
 }
 
 // validateURL enforces the transport rules before a single byte is fetched.
-func validateURL(raw string, allowInsecure bool) (*url.URL, error) {
+func validateURL(raw string, allowInsecure bool, allowHTTPHosts []string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBadURL, err)
@@ -212,13 +217,28 @@ func validateURL(raw string, allowInsecure bool) (*url.URL, error) {
 	case "https":
 		return u, nil
 	case "http":
-		if !allowInsecure {
+		if !allowInsecure && !allowedHost(u.Host, allowHTTPHosts) {
 			return nil, ErrInsecureURL
 		}
 		return u, nil
 	default:
 		return nil, fmt.Errorf("%w: unsupported scheme %q", ErrBadURL, u.Scheme)
 	}
+}
+
+// allowedHost reports whether plain http to host is one of the few this build
+// accepts without TLS.
+func allowedHost(host string, allowed []string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return false
+	}
+	for _, candidate := range allowed {
+		if strings.EqualFold(strings.TrimSpace(candidate), host) {
+			return true
+		}
+	}
+	return false
 }
 
 // retryable decides whether another attempt can plausibly succeed.

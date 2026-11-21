@@ -5,9 +5,9 @@ repository release, and `nebula-server` (in this repository) streams those asset
 to the installer and the launcher with a token only the server holds.
 
 ```
-Nebula-Client   @ client-stable    ─┐
-Nebula-Launcher @ launcher-stable  ─┼─► nebula-server ──► https://<PUBLIC_BASE_URL>/…
-Nebula-Installer@ installer-stable ─┘                        (installer download page)
+Nebula-Client   @ client-stable    ──► nebula-server (port 39080) ──► /client/stable/…
+Nebula-Launcher @ launcher-stable  ──► nebula-server (port 39081) ──► /launcher/stable/…
+Nebula-Installer@ installer-stable ──► its own server (port 39079, unchanged)
 ```
 
 | Release | Workflow | Private tag | Assets |
@@ -16,17 +16,19 @@ Nebula-Installer@ installer-stable ─┘                        (installer down
 | Launcher | `Nebula-Launcher/.github/workflows/release.yml` | `launcher-stable` | `nebula-launcher-<v>.zip`, `launcher-manifest.json` |
 | Installer | `.github/workflows/release.yml` (this repository) | `installer-stable` | `NebulaInstaller.exe`, `.sha256` |
 
-`nebula-server` exposes them as:
+`nebula-server` runs as two instances of the same binary. Each serves one
+component and refuses the other:
 
 ```
-https://<PUBLIC_BASE_URL>/launcher/stable/launcher-manifest.json
-https://<PUBLIC_BASE_URL>/launcher/stable/nebula-launcher-<v>.zip
-https://<PUBLIC_BASE_URL>/client/stable/client-manifest.json
-https://<PUBLIC_BASE_URL>/client/stable/nebula-client-<v>.zip
+http://151.115.98.31:39080/client/stable/client-manifest.json
+http://151.115.98.31:39080/client/stable/nebula-client-<v>.zip
+http://151.115.98.31:39081/launcher/stable/launcher-manifest.json
+http://151.115.98.31:39081/launcher/stable/nebula-launcher-<v>.zip
 ```
 
-See [server/README.md](../server/README.md) for the server's configuration,
-deployment and error codes.
+See [server/README.md](../server/README.md) for the routes, configuration and
+error codes, and [server/DEPLOY-DEBIAN.md](../server/DEPLOY-DEBIAN.md) for the
+two-instance installation (systemd, ports, environment files).
 
 ## 1. Generate the two signing keys (once)
 
@@ -57,7 +59,7 @@ Settings → Secrets and variables → Actions, per repository.
 
 | Kind | Name | Value |
 | --- | --- | --- |
-| Variable | `LAUNCHER_MANIFEST_URL` | `https://<PUBLIC_BASE_URL>/launcher/stable/launcher-manifest.json` |
+| Variable | `LAUNCHER_MANIFEST_URL` | `http://151.115.98.31:39081/launcher/stable/launcher-manifest.json` |
 
 **Nebula-Launcher**
 
@@ -66,9 +68,9 @@ Settings → Secrets and variables → Actions, per repository.
 | Secret | `LAUNCHER_SIGNING_KEY` | contents of `keys/launcher-release-1.key` |
 | Variable | `LAUNCHER_PUBKEY` | contents of `keys/launcher-release-1.pub` |
 | Secret | `NEBULA_SOURCE_TOKEN` | PAT that can read `Nebula-Installer` (the signing tool) |
-| Variable | `PUBLIC_BASE_URL` | `https://<PUBLIC_BASE_URL>` |
-| Variable | `LAUNCHER_MANIFEST_URL` | `https://<PUBLIC_BASE_URL>/launcher/stable/launcher-manifest.json` |
-| Variable | `CLIENT_MANIFEST_URL` | `https://<PUBLIC_BASE_URL>/client/stable/client-manifest.json` |
+| Variable | `PUBLIC_BASE_URL` | `http://151.115.98.31:39081` |
+| Variable | `LAUNCHER_MANIFEST_URL` | `http://151.115.98.31:39081/launcher/stable/launcher-manifest.json` |
+| Variable | `CLIENT_MANIFEST_URL` | `http://151.115.98.31:39080/client/stable/client-manifest.json` |
 
 **Nebula-Client**
 
@@ -77,16 +79,39 @@ Settings → Secrets and variables → Actions, per repository.
 | Secret | `CLIENT_SIGNING_KEY` | contents of `keys/client-release-1.key` |
 | Variable | `CLIENT_PUBKEY` | contents of `keys/client-release-1.pub` |
 | Secret | `NEBULA_SOURCE_TOKEN` | PAT that can read `Nebula-Installer` |
-| Variable | `PUBLIC_BASE_URL` | `https://<PUBLIC_BASE_URL>` |
+| Variable | `PUBLIC_BASE_URL` | `http://151.115.98.31:39080` |
 
 `PUBLIC_BASE_URL` is what makes the manifests point at the server: the release
-workflows sign `package.url` as `${PUBLIC_BASE_URL}/<component>/stable/<file>`.
-Publishing a manifest with a different base URL is the one mistake the server can
-detect for you (`STRICT_MANIFEST_URL=1`).
+workflows sign `package.url` as `${PUBLIC_BASE_URL}/<component>/stable/<file>`,
+so it must be the address of **that component's** instance. Publishing a manifest
+with a different base URL is the one mistake the server can detect for you
+(`STRICT_MANIFEST_URL=1`).
 
 The server itself needs one secret of its own, in the container's environment (not
 in GitHub): `GITHUB_TOKEN` — a fine-grained PAT, **Contents: Read-only** on
 `Nebula-Launcher` and `Nebula-Client`.
+
+### Plain http deployments
+
+The addresses above are plain `http://`, and both applications accept that only
+for the exact host their own manifest URL names — a value compiled into the
+binary from the variables in the tables above. A signed manifest that points at
+any other http host is refused, signature or not. Same for the server: it accepts
+an http `package.url` only under its own `PUBLIC_BASE_URL`.
+
+Signing such a manifest needs the flag, which the launcher and client workflows
+pass automatically when `PUBLIC_BASE_URL` starts with `http://`:
+
+```bash
+go run ./cmd/nebula-release build … -allow-plain-http     # build, for -base-url's host
+go run ./cmd/nebula-release manifest … -allow-plain-http  # manifest, for -url's host
+go run ./cmd/nebula-release verify … -allow-plain-http    # read back what was signed
+```
+
+Moving to TLS later needs no code change: point the three `PUBLIC_BASE_URL`
+variables (and `LAUNCHER_MANIFEST_URL` / `CLIENT_MANIFEST_URL`) at `https://…`,
+rebuild the installer and the launcher, and a build that carries https URLs
+refuses plain http entirely.
 
 ## 4. Cut a release
 
@@ -133,9 +158,9 @@ go run ./cmd/nebula-release verify \
 And through the server:
 
 ```bash
-curl -s  https://<PUBLIC_BASE_URL>/launcher/stable/launcher-manifest.json | head -c 300
-curl -sI https://<PUBLIC_BASE_URL>/launcher/stable/nebula-launcher-1.0.0.zip
-curl -sI -H "Range: bytes=0-99" https://<PUBLIC_BASE_URL>/client/stable/nebula-client-1.0.0.zip
+curl -s  http://151.115.98.31:39081/launcher/stable/launcher-manifest.json | head -c 300
+curl -sI http://151.115.98.31:39081/launcher/stable/nebula-launcher-1.0.0.zip
+curl -sI -H "Range: bytes=0-99" http://151.115.98.31:39080/client/stable/nebula-client-1.0.0.zip
 ```
 
 The second call must show the exact size from the manifest; the third must answer

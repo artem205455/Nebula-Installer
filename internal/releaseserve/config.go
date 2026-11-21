@@ -1,6 +1,7 @@
 package releaseserve
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -38,6 +39,11 @@ type Config struct {
 	Token string
 	// APIBase is the GitHub API root, for GitHub Enterprise or tests.
 	APIBase string
+	// ServeComponent restricts this instance to one component: "launcher" or
+	// "client". Empty serves both, which is what a single-container deployment
+	// wants. Two instances of the same binary — one per port, one per component
+	// — set it so neither port can ever hand out the other component's release.
+	ServeComponent string
 
 	Launcher Component
 	Client   Component
@@ -65,6 +71,9 @@ func FromEnv(version string) Config {
 		PublicBaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")), "/"),
 		Token:         strings.TrimSpace(os.Getenv("GITHUB_TOKEN")),
 		APIBase:       strings.TrimRight(envString("GITHUB_API", "https://api.github.com"), "/"),
+		// The empty default is deliberate: one process serves both components
+		// unless an operator splits them across ports.
+		ServeComponent: strings.ToLower(strings.TrimSpace(os.Getenv("SERVE_COMPONENT"))),
 		Launcher: Component{
 			Name:         "launcher",
 			Repo:         envString("LAUNCHER_REPO", "artem205455/Nebula-Launcher"),
@@ -96,11 +105,58 @@ func (c Config) Component(name string) (Component, bool) {
 	}
 }
 
+// Serves reports whether this instance answers for a component. An instance
+// with no SERVE_COMPONENT answers for both; one with SERVE_COMPONENT answers for
+// that component alone, and refuses the other before it reaches GitHub.
+func (c Config) Serves(name string) bool {
+	if strings.TrimSpace(c.ServeComponent) == "" {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(c.ServeComponent))
+}
+
+// components returns the components this instance answers for, launcher first.
+func (c Config) components() []Component {
+	out := make([]Component, 0, 2)
+	for _, component := range []Component{c.Launcher, c.Client} {
+		if c.Serves(component.Name) {
+			out = append(out, component)
+		}
+	}
+	return out
+}
+
+// servedLabel describes the instance in /healthz and in the index.
+func (c Config) servedLabel() string {
+	if strings.TrimSpace(c.ServeComponent) == "" {
+		return "all"
+	}
+	return strings.ToLower(strings.TrimSpace(c.ServeComponent))
+}
+
+// ValidateServeComponent refuses a SERVE_COMPONENT that names no component. It
+// is separate from Valid because an instance with a typo there looks healthy and
+// serves nothing, which is worth failing at startup for even when the token is
+// missing and the rest of Valid is deliberately soft.
+func (c Config) ValidateServeComponent() error {
+	switch strings.ToLower(strings.TrimSpace(c.ServeComponent)) {
+	case "", c.Launcher.Name, c.Client.Name:
+		return nil
+	default:
+		return newError(CodeNotConfigured, fmt.Sprintf(
+			"SERVE_COMPONENT must be empty, %q or %q, got %q",
+			c.Launcher.Name, c.Client.Name, c.ServeComponent), nil)
+	}
+}
+
 // Valid reports whether the configuration can serve anything at all.
 func (c Config) Valid() error {
 	if strings.TrimSpace(c.Token) == "" {
 		return newError(CodeNotConfigured,
 			"GITHUB_TOKEN is not set, so the private release repositories cannot be read", nil)
+	}
+	if err := c.ValidateServeComponent(); err != nil {
+		return err
 	}
 	for _, component := range []Component{c.Launcher, c.Client} {
 		if !strings.Contains(component.Repo, "/") {

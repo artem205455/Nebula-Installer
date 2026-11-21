@@ -238,3 +238,49 @@ func TestSchemaMustMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestPlainHTTPPackageURLNeedsTheConfiguredHost(t *testing.T) {
+	m := launcherManifest()
+	m.Package.URL = "http://151.115.98.31:39081/launcher/stable/nebula-launcher-1.0.0.zip"
+
+	// The default stays what it always was: https only.
+	if err := m.ValidateContent(); err == nil {
+		t.Fatal("a plain http package URL must be refused without a policy")
+	}
+	if err := m.ValidateContentWithPolicy(Policy{}); err == nil {
+		t.Fatal("an empty policy must refuse plain http")
+	}
+
+	// A build whose distribution host is that host accepts it.
+	policy := Policy{AllowHTTPHosts: []string{"151.115.98.31:39081"}}
+	if err := m.ValidateContentWithPolicy(policy); err != nil {
+		t.Fatalf("the build's own distribution host must be accepted: %v", err)
+	}
+
+	// A policy for a different host, or a different port of the same host, must
+	// not let this URL through: the allow list is an exact host:port match.
+	for _, host := range []string{"151.115.98.31:39080", "elsewhere.test", "151.115.98.31"} {
+		if err := m.ValidateContentWithPolicy(Policy{AllowHTTPHosts: []string{host}}); err == nil {
+			t.Fatalf("a policy allowing %q must not accept %q", host, m.Package.URL)
+		}
+	}
+
+	// https needs no policy at all.
+	m.Package.URL = "https://example.invalid/nebula-launcher-1.0.0.zip"
+	if err := m.ValidateContentWithPolicy(Policy{}); err != nil {
+		t.Fatalf("https must always be accepted: %v", err)
+	}
+}
+
+func TestPlainHTTPPolicyIsCaseInsensitiveAndIgnoresBlank(t *testing.T) {
+	policy := Policy{AllowHTTPHosts: []string{" 151.115.98.31:39081 ", ""}}
+	if !policy.AllowsHTTP("151.115.98.31:39081") {
+		t.Fatal("a host in the list must be allowed")
+	}
+	if policy.AllowsHTTP("") {
+		t.Fatal("an empty host must never be allowed")
+	}
+	if policy.AllowsHTTP("151.115.98.31") {
+		t.Fatal("the port is part of the identity")
+	}
+}
