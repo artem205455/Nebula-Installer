@@ -1,5 +1,9 @@
 name: CI
 
+# Two required checks, both real:
+#   test   — go vet, the unit and integration tests, and a release-pipeline
+#            self-test with a throwaway key that is never published
+#   build  — the Windows installer, compiled by wails build
 on:
   push:
     branches: [main]
@@ -15,7 +19,7 @@ concurrency:
 
 jobs:
   test:
-    name: Unit tests (linux)
+    name: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,8 +44,47 @@ jobs:
       - name: Build release tool
         run: go build -o /tmp/nebula-release ./cmd/nebula-release
 
-  build-windows:
-    name: Build installer (windows/amd64)
+      # End-to-end exercise of the release tool: write the payload checksum
+      # manifest, pack, sign with a key generated *for this run only*, and verify
+      # the result. The files are fixtures and the key never leaves the runner, so
+      # this proves the pipeline works without pretending a release was signed.
+      - name: Release pipeline self-test (throwaway key, not a release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          mkdir -p "$work/payload/mods" "$work/payload/versions/1.8.9-forge"
+          printf 'launcher fixture\n' > "$work/payload/Nebula.exe"
+          printf 'jar fixture\n' > "$work/payload/mods/NebulaClient-0.0.0.jar"
+          printf '{"id":"1.8.9-forge","mainClass":"net.minecraft.launchwrapper.Launch"}\n' \
+            > "$work/payload/versions/1.8.9-forge/1.8.9-forge.json"
+
+          go run ./cmd/nebula-release filemanifest \
+            -src "$work/payload" -client 0.0.0 \
+            -require "Nebula.exe,mods/NebulaClient-0.0.0.jar"
+
+          go run ./cmd/nebula-release keygen -out "$work/keys" -key-id selftest
+          go run ./cmd/nebula-release build \
+            -src "$work/payload" -out "$work/dist" \
+            -version 0.0.0 -channel stable \
+            -base-url https://example.invalid/selftest \
+            -key "$work/keys/selftest.key" -key-id selftest
+
+          go run ./cmd/nebula-release verify \
+            -manifest "$work/dist/manifest.json" \
+            -package "$work/dist/nebula-client-0.0.0.zip" \
+            -pubkey "$work/keys/selftest.pub"
+
+          # A payload that lacks a required file must be refused, not signed.
+          if go run ./cmd/nebula-release filemanifest \
+               -src "$work/payload" -client 0.0.0 \
+               -require "Nebula.exe,mods/NebulaClient-9.9.9.jar" >/dev/null 2>&1; then
+            echo "::error::filemanifest accepted a payload that does not carry the required file"
+            exit 1
+          fi
+
+  build:
+    name: build
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -59,16 +102,37 @@ jobs:
         shell: bash
         run: go mod tidy
 
+      # The manifest URL is baked in at build time, so a release points at its
+      # own host instead of whatever the source happened to carry.
       - name: Build
         shell: bash
-        run: wails build -clean -platform windows/amd64
+        env:
+          MANIFEST_URL: ${{ vars.MANIFEST_URL }}
+        run: |
+          set -euo pipefail
+          ldflags="-s -w"
+          if [ -n "${MANIFEST_URL:-}" ]; then
+            ldflags="$ldflags -X github.com/nebula-client/installer/internal/config.ManifestURL=${MANIFEST_URL}"
+            echo "manifest url: ${MANIFEST_URL}"
+          else
+            echo "manifest url: built-in default (set the MANIFEST_URL variable to override)"
+          fi
+          wails build -clean -platform windows/amd64 -ldflags "$ldflags"
 
       - name: Checksum
         shell: bash
         run: |
-          cd build/bin
-          sha256sum NebulaInstaller.exe > NebulaInstaller.exe.sha256
-          cat NebulaInstaller.exe.sha256
+          set -euo pipefail
+          exe="build/bin/NebulaInstaller.exe"
+          test -f "$exe" || { echo "::error::$exe was not produced"; exit 1; }
+          size=$(wc -c < "$exe")
+          echo "NebulaInstaller.exe is $size bytes"
+          if [ "$size" -lt 1000000 ]; then
+            echo "::error::NebulaInstaller.exe is only $size bytes; that is not the installer"
+            exit 1
+          fi
+          sha256sum "$exe" > "$exe.sha256"
+          cat "$exe.sha256"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,25 +1,29 @@
 name: Release
 
-# Publishes a signed stable release:
-#   1. builds and tests the installer,
-#   2. packs the client payload into a reproducible archive,
-#   3. signs manifest.json with the Ed25519 release key,
-#   4. verifies what it just produced,
-#   5. publishes the archive, the manifest and the installer.
+# Publishes one Nebula release: builds the launcher and the client from their own
+# repositories, assembles the payload, writes the payload checksum manifest over
+# the *whole* tree, packs, signs, re-verifies and publishes.
+#
+# Order matters and is the point of this file:
+#   1. launcher executable + Forge profile   (Nebula-Launcher)
+#   2. client jar                            (Nebula-Client)
+#   3. nebula-files.json over all of it      (this repository)
+#   4. pack → sign → verify → publish
 #
 # Required configuration (see docs/RELEASE.md):
-#   secret  NEBULA_SIGNING_KEY   base64 Ed25519 seed, from `nebula-release keygen`
-#   var     NEBULA_RELEASE_PUBKEY base64 public key, used to re-verify the release
-#   secret  RELEASES_TOKEN       optional PAT, to publish into a separate public repo
-#   var     RELEASES_REPO        optional, e.g. nebula-client/releases
-
+#   secret  NEBULA_SIGNING_KEY     base64 Ed25519 seed, from `nebula-release keygen`
+#   var     NEBULA_RELEASE_PUBKEY  base64 public key, used to re-verify the release
+#   var     MANIFEST_URL           public https URL of stable/manifest.json
+#   secret  NEBULA_SOURCE_TOKEN    PAT that can read Nebula-Client and Nebula-Launcher
+#   secret  RELEASES_TOKEN         optional PAT, to publish into a separate repo
+#   var     RELEASES_REPO          optional, e.g. nebula-client/releases
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version, e.g. 1.4.2"
+        description: "Release version, e.g. 1.0.0 (must match the client's gradle.properties)"
         required: true
       notes:
         description: "Release notes"
@@ -55,17 +59,28 @@ jobs:
 
       - name: Installer tests
         shell: bash
-        run: go test -count=1 ./...
+        run: go test -count=1 ./internal/... ./cmd/...
 
       - name: Build installer
         shell: bash
-        run: wails build -clean -platform windows/amd64 -ldflags "-s -w"
+        env:
+          MANIFEST_URL: ${{ vars.MANIFEST_URL }}
+        run: |
+          set -euo pipefail
+          ldflags="-s -w"
+          if [ -n "${MANIFEST_URL:-}" ]; then
+            ldflags="$ldflags -X github.com/nebula-client/installer/internal/config.ManifestURL=${MANIFEST_URL}"
+          fi
+          wails build -clean -platform windows/amd64 -ldflags "$ldflags"
 
       - name: Checksum
         shell: bash
         run: |
+          set -euo pipefail
           cd build/bin
+          test -f NebulaInstaller.exe
           sha256sum NebulaInstaller.exe > NebulaInstaller.exe.sha256
+          cat NebulaInstaller.exe.sha256
 
       - uses: actions/upload-artifact@v4
         with:
@@ -118,20 +133,101 @@ jobs:
             echo "NEBULA_EOF"
           } >> "$GITHUB_OUTPUT"
 
-      # The payload is the shipped game client: the launcher executable plus
-      # everything that belongs in the install folder. In a monorepo checkout the
-      # client build drops it into ./payload; in a split setup, replace this step
-      # with a download of the client CI artifact.
-      - name: Build payload
+      # A release without a signing key cannot be produced, and pretending
+      # otherwise would publish something no installer accepts.
+      - name: Check the release secrets
         shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.NEBULA_SIGNING_KEY }}
+          SOURCE_TOKEN: ${{ secrets.NEBULA_SOURCE_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -x ./scripts/build-payload.sh ]; then
-            ./scripts/build-payload.sh
+          missing=0
+          if [ -z "${SIGNING_KEY:-}" ]; then
+            echo "::error::NEBULA_SIGNING_KEY is not set: releases must be signed (docs/RELEASE.md)"
+            missing=1
           fi
-          test -d payload || { echo "payload/ is missing"; exit 1; }
-          ls -la payload
+          if [ -z "${SOURCE_TOKEN:-}" ]; then
+            echo "::error::NEBULA_SOURCE_TOKEN is not set: the launcher and the client are read from their own private repositories"
+            missing=1
+          fi
+          exit "$missing"
 
+      # --- 1. the launcher: executable + Forge profile -----------------------
+      - name: Check out the launcher
+        uses: actions/checkout@v4
+        with:
+          repository: artem205455/Nebula-Launcher
+          ref: main
+          path: launcher
+          token: ${{ secrets.NEBULA_SOURCE_TOKEN }}
+
+      - name: Build the launcher
+        shell: bash
+        working-directory: launcher
+        run: |
+          set -euo pipefail
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+          go mod tidy
+          go test ./internal/... ./cmd/...
+          wails build -clean -platform windows/amd64
+          test -f build/bin/Nebula.exe
+          go run ./cmd/nebula-payload -exe build/bin/Nebula.exe -out "$GITHUB_WORKSPACE/payload"
+
+      # --- 2. the client: the release jar ------------------------------------
+      - name: Check out the client
+        uses: actions/checkout@v4
+        with:
+          repository: artem205455/Nebula-Client
+          ref: main
+          path: client
+          token: ${{ secrets.NEBULA_SOURCE_TOKEN }}
+
+      # 1.8.9 needs Java 8, ForgeGradle 2.1 and Gradle 2.14.1; nothing newer can
+      # deobfuscate it.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "8"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "2.14.1"
+
+      - name: Build the client jar
+        shell: bash
+        working-directory: client
+        run: |
+          set -euo pipefail
+          gradle build --no-daemon --console=plain
+          gradle nebulaPayload --no-daemon --console=plain
+          VERSION="${{ steps.meta.outputs.version }}"
+          JAR="build/payload/mods/NebulaClient-${VERSION}.jar"
+          if [ ! -f "$JAR" ]; then
+            echo "::error::the client built ${JAR} is missing; the release version ${VERSION} and the client's gradle.properties disagree"
+            ls -la build/libs build/payload/mods 2>/dev/null || true
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/payload/mods"
+          cp "$JAR" "$GITHUB_WORKSPACE/payload/mods/"
+
+      # --- 3. the payload checksum manifest, over everything above ------------
+      - name: Write nebula-files.json over the assembled payload
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -f payload/Nebula.exe
+          test -f "payload/mods/NebulaClient-${VERSION}.jar"
+          test -f payload/versions/1.8.9-forge/1.8.9-forge.json
+          go run ./cmd/nebula-release filemanifest \
+            -src payload -client "${VERSION}" -channel stable \
+            -require "Nebula.exe,mods/NebulaClient-${VERSION}.jar,versions/1.8.9-forge/1.8.9-forge.json" \
+            -exclude ".git/**,*.log,*.tmp,Thumbs.db,.DS_Store"
+          cat payload/nebula-files.json
+
+      # --- 4. pack, sign, verify, publish ------------------------------------
       - name: Pack and sign
         shell: bash
         env:
@@ -156,24 +252,54 @@ jobs:
             -version "${VERSION}" \
             -channel stable \
             -base-url "${BASE_URL}" \
+            -entrypoint Nebula.exe \
             -key-env NEBULA_SIGNING_KEY \
             -notes "${NOTES}" \
             -exclude ".git/**,*.log,*.tmp,Thumbs.db,.DS_Store"
 
+      # The signature is re-verified from the public key: a release that cannot
+      # be verified by the public half is not published.
       - name: Verify the release we just produced
         shell: bash
         env:
           NEBULA_RELEASE_PUBKEY: ${{ vars.NEBULA_RELEASE_PUBKEY }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
           if [ -z "${NEBULA_RELEASE_PUBKEY:-}" ]; then
-            echo "::warning::NEBULA_RELEASE_PUBKEY is not set, skipping signature re-verification"
-            exit 0
+            echo "::error::NEBULA_RELEASE_PUBKEY is not set: the release cannot be re-verified"
+            exit 1
           fi
           go run ./cmd/nebula-release verify \
             -manifest dist/manifest.json \
-            -package "dist/nebula-client-${{ steps.meta.outputs.version }}.zip" \
+            -package "dist/nebula-client-${VERSION}.zip" \
             -pubkey-env NEBULA_RELEASE_PUBKEY
+
+      - name: Check the published payload
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          python - "$VERSION" <<'PY'
+          import json, sys, zipfile
+          version = sys.argv[1]
+          archive = f"dist/nebula-client-{version}.zip"
+          names = set(zipfile.ZipFile(archive).namelist())
+          for required in ("Nebula.exe", f"mods/NebulaClient-{version}.jar",
+                           "versions/1.8.9-forge/1.8.9-forge.json", "nebula-files.json"):
+              if required not in names:
+                  raise SystemExit(f"{archive} does not contain {required}")
+          manifest = json.load(open("dist/manifest.json"))
+          if manifest["version"] != version:
+              raise SystemExit(f"manifest version {manifest['version']} is not {version}")
+          files = json.load(open("payload/nebula-files.json"))["files"]
+          listed = {entry["path"] for entry in files}
+          for required in ("Nebula.exe", f"mods/NebulaClient-{version}.jar"):
+              if required not in listed:
+                  raise SystemExit(f"nebula-files.json does not describe {required}")
+          print(f"{archive}: {len(names)} entries; nebula-files.json describes {len(files)} files")
+          PY
 
       - name: Publish
         shell: bash

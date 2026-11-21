@@ -134,3 +134,49 @@ installer. HTTPS remains the primary protection.
 * The `Content-Length` of the archive must be accurate; a CDN that rewrites the
   body (transcoding, transparent gzip) will break the digest and the installer
   will correctly refuse the download.
+
+## The payload checksum manifest
+
+There is a second, unsigned document: `nebula-files.json`, which ships **inside**
+the installation and describes the files that were installed.
+
+```json
+{
+  "schema": 1,
+  "client": "1.0.0",
+  "channel": "stable",
+  "generatedAt": "2026-11-21T12:00:00Z",
+  "files": [
+    { "path": "Nebula.exe", "size": 12000000, "sha256": "…64 hex…" },
+    { "path": "mods/NebulaClient-1.0.0.jar", "size": 184320, "sha256": "…64 hex…" },
+    { "path": "versions/1.8.9-forge/1.8.9-forge.json", "size": 4120, "sha256": "…64 hex…" }
+  ]
+}
+```
+
+It is written by `nebula-release filemanifest`:
+
+```bash
+go run ./cmd/nebula-release filemanifest \
+  -src payload -client 1.0.0 -channel stable \
+  -require "Nebula.exe,mods/NebulaClient-1.0.0.jar,versions/1.8.9-forge/1.8.9-forge.json"
+```
+
+Three things about it matter:
+
+1. **It is written last.** The payload has to be complete — launcher, client jar,
+  Forge profile — before the manifest exists, or it describes a tree that was
+  never installed. The release workflow enforces the order, and `-require` fails
+  the run when one of those paths is missing.
+2. **It is not part of the trust chain.** The installer has already verified the
+   signature over `manifest.json` and the SHA-256 of the package before anything is
+   written. `nebula-files.json` answers a different question — "are the files on
+   this disk still the files that were installed?" — which the launcher asks before
+   every start and the client asks at startup. Quarantine, a half-finished update
+   and a hand-edited installation are what make that worth asking.
+3. **Its own file is not listed.** The digest of a document cannot contain itself,
+   so the writer skips its output path.
+
+Both readers resolve every path inside the installation folder and refuse an entry
+that escapes it, so the document cannot be used to make them read `..\..\file`.
+

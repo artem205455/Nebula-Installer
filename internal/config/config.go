@@ -59,11 +59,13 @@ const (
 var (
 	// ManifestURL is the public HTTPS location of the stable manifest.
 	//
-	// It is deliberately a variable so a release build can point it at the
-	// real distribution host without touching the source:
+	// It defaults to the newest published GitHub release of this repository,
+	// which is where .github/workflows/release.yml puts manifest.json unless a
+	// separate releases repository is configured. A release build can point it
+	// anywhere without touching the source:
 	//
 	//	-ldflags "-X github.com/nebula-client/installer/internal/config.ManifestURL=https://..."
-	ManifestURL = "https://releases.nebula-client.net/stable/manifest.json"
+	ManifestURL = "https://github.com/artem205455/Nebula-Installer/releases/latest/download/manifest.json"
 
 	// DevMode relaxes production guards. It is only ever true in builds that
 	// pass -X ...config.DevMode=true, never in a release build.
