@@ -5,6 +5,9 @@
 *.dll
 *.syso
 
+# Plugged.host Go bootstrap output
+/.nebula-runtime/
+
 # Signing material must never be committed
 *.key
 *.pem
@@ -13,6 +16,7 @@ secrets/
 .env
 .env.*
 !/server/.env.example
+!/server/plugged-host.env.example
 
 # The operator's environment files (the *.example files are committed, and are
 # the only ones with a placeholder instead of a token)
