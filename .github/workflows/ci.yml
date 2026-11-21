@@ -1,8 +1,9 @@
 name: CI
 
 # Two required checks, both real:
-#   test   — go vet, the unit and integration tests, and a release-pipeline
-#            self-test with a throwaway key that is never published
+#   test   — go vet, the unit and integration tests, and a release-tool
+#            self-test that signs a launcher fixture and a client fixture with a
+#            throwaway key (never published)
 #   build  — the Windows installer, compiled by wails build
 on:
   push:
@@ -44,42 +45,73 @@ jobs:
       - name: Build release tool
         run: go build -o /tmp/nebula-release ./cmd/nebula-release
 
-      # End-to-end exercise of the release tool: write the payload checksum
-      # manifest, pack, sign with a key generated *for this run only*, and verify
-      # the result. The files are fixtures and the key never leaves the runner, so
-      # this proves the pipeline works without pretending a release was signed.
+      # End-to-end exercise of the release tool: pack and sign a launcher fixture
+      # and a client fixture with a key generated for this run only, verify both,
+      # and prove that one component's manifest cannot pass as the other's. The
+      # key never leaves the runner and nothing is published.
       - name: Release pipeline self-test (throwaway key, not a release)
         shell: bash
         run: |
           set -euo pipefail
           work="$(mktemp -d)"
-          mkdir -p "$work/payload/mods" "$work/payload/versions/1.8.9-forge"
-          printf 'launcher fixture\n' > "$work/payload/Nebula.exe"
-          printf 'jar fixture\n' > "$work/payload/mods/NebulaClient-0.0.0.jar"
-          printf '{"id":"1.8.9-forge","mainClass":"net.minecraft.launchwrapper.Launch"}\n' \
-            > "$work/payload/versions/1.8.9-forge/1.8.9-forge.json"
+          mkdir -p "$work/launcher" "$work/client/mods"
+          printf 'launcher fixture\n' > "$work/launcher/Nebula.exe"
+          printf 'jar fixture\n' > "$work/client/mods/NebulaClient-0.0.0.jar"
 
-          go run ./cmd/nebula-release filemanifest \
-            -src "$work/payload" -client 0.0.0 \
-            -require "Nebula.exe,mods/NebulaClient-0.0.0.jar"
+          go run ./cmd/nebula-release keygen -out "$work/keys" -key-id launcher-release-1
+          go run ./cmd/nebula-release keygen -out "$work/keys" -key-id client-release-1
 
-          go run ./cmd/nebula-release keygen -out "$work/keys" -key-id selftest
           go run ./cmd/nebula-release build \
-            -src "$work/payload" -out "$work/dist" \
-            -version 0.0.0 -channel stable \
-            -base-url https://example.invalid/selftest \
-            -key "$work/keys/selftest.key" -key-id selftest
+            -src "$work/launcher" -out "$work/dist" \
+            -component launcher -version 0.0.0 -channel stable \
+            -base-url https://example.invalid/releases/download/launcher-stable \
+            -key "$work/keys/launcher-release-1.key" -key-id launcher-release-1
+
+          go run ./cmd/nebula-release build \
+            -src "$work/client" -out "$work/dist" \
+            -component client -version 0.0.0 -channel stable \
+            -base-url https://example.invalid/releases/download/client-stable \
+            -key "$work/keys/client-release-1.key" -key-id client-release-1
 
           go run ./cmd/nebula-release verify \
-            -manifest "$work/dist/manifest.json" \
+            -manifest "$work/dist/launcher-manifest.json" \
+            -package "$work/dist/nebula-launcher-0.0.0.zip" \
+            -pubkey "$work/keys/launcher-release-1.pub"
+          go run ./cmd/nebula-release verify \
+            -manifest "$work/dist/client-manifest.json" \
             -package "$work/dist/nebula-client-0.0.0.zip" \
-            -pubkey "$work/keys/selftest.pub"
+            -pubkey "$work/keys/client-release-1.pub"
 
-          # A payload that lacks a required file must be refused, not signed.
-          if go run ./cmd/nebula-release filemanifest \
-               -src "$work/payload" -client 0.0.0 \
-               -require "Nebula.exe,mods/NebulaClient-9.9.9.jar" >/dev/null 2>&1; then
-            echo "::error::filemanifest accepted a payload that does not carry the required file"
+          # The two documents must be distinguishable, and each must carry its
+          # own component.
+          grep -q '"component": "launcher"' "$work/dist/launcher-manifest.json"
+          grep -q '"component": "client"' "$work/dist/client-manifest.json"
+          grep -q '"entrypoint": "Nebula.exe"' "$work/dist/launcher-manifest.json"
+          if grep -q '"entrypoint"' "$work/dist/client-manifest.json"; then
+            echo "::error::the client manifest must not name an entrypoint"
+            exit 1
+          fi
+
+          # A client release that claims to be executable must be refused.
+          if go run ./cmd/nebula-release build \
+               -src "$work/client" -out "$work/dist-bad" \
+               -component client -version 0.0.0 \
+               -base-url https://example.invalid/releases/download/client-stable \
+               -entrypoint Nebula.exe \
+               -key "$work/keys/client-release-1.key" >/dev/null 2>&1; then
+            echo "::error::a client release with an entrypoint was accepted"
+            exit 1
+          fi
+
+          # A launcher package without the executable must be refused.
+          mkdir -p "$work/empty"
+          printf 'not the launcher\n' > "$work/empty/Other.exe"
+          if go run ./cmd/nebula-release build \
+               -src "$work/empty" -out "$work/dist-bad2" \
+               -component launcher -version 0.0.0 \
+               -base-url https://example.invalid/releases/download/launcher-stable \
+               -key "$work/keys/launcher-release-1.key" >/dev/null 2>&1; then
+            echo "::error::a launcher package without its entrypoint was accepted"
             exit 1
           fi
 
@@ -102,20 +134,22 @@ jobs:
         shell: bash
         run: go mod tidy
 
-      # The manifest URL is baked in at build time, so a release points at its
-      # own host instead of whatever the source happened to carry.
+      # The launcher manifest URL is baked in at build time. CI builds with the
+      # configured URL when the variable exists and falls back to the built-in
+      # default otherwise, so an ordinary build stays verifiable; a *release*
+      # build refuses to run without it (see release.yml).
       - name: Build
         shell: bash
         env:
-          MANIFEST_URL: ${{ vars.MANIFEST_URL }}
+          LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
         run: |
           set -euo pipefail
           ldflags="-s -w"
-          if [ -n "${MANIFEST_URL:-}" ]; then
-            ldflags="$ldflags -X github.com/nebula-client/installer/internal/config.ManifestURL=${MANIFEST_URL}"
-            echo "manifest url: ${MANIFEST_URL}"
+          if [ -n "${LAUNCHER_MANIFEST_URL:-}" ]; then
+            ldflags="$ldflags -X github.com/nebula-client/installer/internal/config.ManifestURL=${LAUNCHER_MANIFEST_URL}"
+            echo "manifest url: ${LAUNCHER_MANIFEST_URL}"
           else
-            echo "manifest url: built-in default (set the MANIFEST_URL variable to override)"
+            echo "::warning::LAUNCHER_MANIFEST_URL is not set; the built-in default URL is used"
           fi
           wails build -clean -platform windows/amd64 -ldflags "$ldflags"
 

@@ -427,6 +427,13 @@ func fetchManifest(ctx context.Context, opt *Options) (*manifest.Manifest, error
 		return nil, fmt.Errorf("%w: manifest channel %q, this installer tracks %q",
 			ErrManifest, m.Channel, config.Channel)
 	}
+	// This installer installs the launcher and nothing else. A manifest for
+	// another component is refused here, before anything is downloaded, so a
+	// client package can never be treated as an application.
+	if got := m.NormalizedComponent(); got != config.Component {
+		return nil, fmt.Errorf("%w: the published manifest describes a %q package; "+
+			"this installer installs the %q", ErrManifest, got, config.Component)
+	}
 	if err := verifyManifest(m, opt); err != nil {
 		return nil, err
 	}

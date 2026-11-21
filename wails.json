@@ -12,9 +12,9 @@
   },
   "info": {
     "companyName": "Nebula",
-    "productName": "Nebula Client Installer",
+    "productName": "Nebula Installer",
     "productVersion": "1.0.0",
     "copyright": "Copyright (c) Nebula",
-    "comments": "Installs Nebula Client"
+    "comments": "Installs Nebula Launcher"
   }
 }

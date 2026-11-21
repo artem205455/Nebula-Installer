@@ -74,12 +74,13 @@ func newRelease(t *testing.T) *release {
 
 	rel.man = &manifest.Manifest{
 		Schema:     manifest.SupportedSchema,
+		Component:  manifest.ComponentLauncher,
 		Channel:    config.Channel,
 		Version:    "1.4.2",
 		ReleasedAt: time.Date(2025, time.March, 1, 12, 0, 0, 0, time.UTC),
 		Notes:      "unit test release",
 		Entrypoint: "Nebula.exe",
-		KeyID:      "nebula-release-1",
+		KeyID:      "launcher-release-1",
 		Package: manifest.Package{
 			URL:    rel.server.URL + "/pkg.zip",
 			Size:   res.Size,

@@ -8,8 +8,9 @@ import (
 )
 
 const (
-	// ProductName is the user visible product name.
-	ProductName = "Nebula Client"
+	// ProductName is the user visible product name. The installer installs the
+	// launcher; the launcher is what the player runs afterwards.
+	ProductName = "Nebula"
 	// ProductShortName is used where the full name is too long.
 	ProductShortName = "Nebula"
 	// Publisher is written next to the product in metadata.
@@ -20,10 +21,14 @@ const (
 	// Channel is the release channel the installer tracks.
 	Channel = "stable"
 
-	// DefaultEntrypoint is used when a manifest does not declare one.
+	// Component is the only component this installer installs. A manifest for
+	// anything else is refused, so a client package can never be installed here.
+	Component = "launcher"
+
+	// DefaultEntrypoint is the launcher executable inside the package.
 	DefaultEntrypoint = "Nebula.exe"
 	// ShortcutName is the file name (without .lnk) of the desktop shortcut.
-	ShortcutName = "Nebula Client"
+	ShortcutName = "Nebula"
 
 	// MarkerDir holds installer owned metadata inside the install folder.
 	MarkerDir = ".nebula"
@@ -57,15 +62,17 @@ const (
 )
 
 var (
-	// ManifestURL is the public HTTPS location of the stable manifest.
+	// ManifestURL is the public HTTPS location of the launcher's stable
+	// manifest.
 	//
-	// It defaults to the newest published GitHub release of this repository,
-	// which is where .github/workflows/release.yml puts manifest.json unless a
-	// separate releases repository is configured. A release build can point it
-	// anywhere without touching the source:
+	// It must be a host a player can reach without credentials: the three source
+	// repositories are private, so releases are published to a public releases
+	// repository or a CDN and this URL points there. Every release build
+	// overrides it from the LAUNCHER_MANIFEST_URL variable, so a shipped
+	// installer always carries the URL it was published to:
 	//
 	//	-ldflags "-X github.com/nebula-client/installer/internal/config.ManifestURL=https://..."
-	ManifestURL = "https://github.com/artem205455/Nebula-Installer/releases/latest/download/manifest.json"
+	ManifestURL = "https://releases.nebula-client.net/launcher/stable/launcher-manifest.json"
 
 	// DevMode relaxes production guards. It is only ever true in builds that
 	// pass -X ...config.DevMode=true, never in a release build.
@@ -74,5 +81,5 @@ var (
 
 // UserAgent identifies the installer to the release host.
 func UserAgent() string {
-	return fmt.Sprintf("%s-Installer/%s (%s)", "Nebula", InstallerVersion, Channel)
+	return fmt.Sprintf("%s-Installer/%s (%s)", ProductShortName, InstallerVersion, Channel)
 }

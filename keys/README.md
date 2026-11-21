@@ -1,16 +1,18 @@
-# keys/ — release signing keys
+# keys/ — signing material (never committed)
 
-This directory is where `nebula-release keygen` writes the key pair:
+`nebula-release keygen` writes the pair here. `.gitignore` excludes `*.key`, and
+nothing in this directory except this README is ever committed.
 
 ```
 keys/
-├── nebula-release-1.key   # base64 Ed25519 seed — NEVER commit
-└── nebula-release-1.pub   # base64 public key — paste into internal/keys/keys.go
+├── launcher-release-1.key   # base64 Ed25519 seed — NEVER commit, back it up offline
+└── launcher-release-1.pub   # base64 public key — paste into internal/keys/keys.go
 ```
 
-`.gitignore` excludes `*.key`, so the private key cannot be committed by accident.
-Keep an offline backup: if it is lost, already published installers can never
-verify another release, and the only way forward is a new key id shipped inside a
-new installer.
+The launcher's pair is the one this repository needs: its manifest is the only
+document the installer verifies. The client's pair (`client-release-1`) belongs to
+the launcher, which installs the client — see `docs/RELEASE.md`.
 
-Full procedure: `docs/RELEASE.md`.
+Losing a private key means every copy of the component already installed can no
+longer verify new releases. Back both up offline; rotating to a new key id is the
+documented recovery, and both keyrings accept several ids at once.
