@@ -90,7 +90,7 @@ with AES-256-GCM (`internal/cryptogcm`). The client needs the AES key; see below
 payload, exactly 64 bytes once decoded. See `docs/SIGNING.md`.
 
 `key_id` (string, optional) — which Ed25519 key signed the manifest. Defaults to
-`nebula-release-1`. Not part of the signed payload, so rotating the id does not
+`launcher-release-1`. Not part of the signed payload, so rotating the id does not
 invalidate anything.
 
 ## Producing one

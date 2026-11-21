@@ -12,7 +12,7 @@ This document covers the first, and the second only enough to keep them apart.
 ## Keys
 
 ```bash
-go run ./cmd/nebula-release keygen -out keys -key-id nebula-release-1
+go run ./cmd/nebula-release keygen -out keys -key-id launcher-release-1
 ```
 
 * Private key: 32-byte Ed25519 seed, base64, mode `0600`, never committed.
@@ -20,7 +20,7 @@ go run ./cmd/nebula-release keygen -out keys -key-id nebula-release-1
 
 Only one key id is used at a time, but the keyring is a map so a new installer can
 carry the old and the new key during a rotation. The id travels in the manifest as
-`key_id`; an empty value means `nebula-release-1`.
+`key_id`; an empty value means `launcher-release-1`.
 
 ## What exactly is signed
 
