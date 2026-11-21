@@ -132,7 +132,6 @@ func TestCleanStaleTemp(t *testing.T) {
 	}
 }
 
-
 func TestNormalizeUserPathKeepsUnknownDollarNames(t *testing.T) {
 	// A Windows folder may legitimately contain a dollar sign. Expanding unknown
 	// variables to "" would silently point the installer at a different folder.

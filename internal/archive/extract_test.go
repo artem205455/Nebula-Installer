@@ -233,7 +233,6 @@ func writeZip(t *testing.T, fill func(*zip.Writer) error) string {
 	return path
 }
 
-
 func TestExtractZipSkipsPlaceholderEntries(t *testing.T) {
 	// "zip -r ." style archives carry a directory entry for "./"; it has no
 	// content and must not fail the whole installation.
