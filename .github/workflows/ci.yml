@@ -168,6 +168,32 @@ jobs:
           sha256sum "$exe" > "$exe.sha256"
           cat "$exe.sha256"
 
+      # The distribution server is a plain Go binary with no cgo and no
+      # dependencies, so both targets build here and ship as one ZIP artifact.
+      - name: Build the distribution server
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/server
+          version="$(git rev-parse --short HEAD)"
+          GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/server/nebula-server ./cmd/nebula-server
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/server/nebula-server.exe ./cmd/nebula-server
+          test -f build/server/nebula-server
+          test -f build/server/nebula-server.exe
+          python -c "import zipfile;z=zipfile.ZipFile('build/server/nebula-server.zip','w',zipfile.ZIP_DEFLATED);[z.write('build/server/'+f,f) for f in ('nebula-server','nebula-server.exe')];z.close()"
+          ls -la build/server
+
+      - name: Keep the distribution server
+        uses: actions/upload-artifact@v4
+        with:
+          name: nebula-server
+          path: |
+            build/server/nebula-server
+            build/server/nebula-server.exe
+            build/server/nebula-server.zip
+          if-no-files-found: error
+          retention-days: 14
+
       - uses: actions/upload-artifact@v4
         with:
           name: NebulaInstaller

@@ -74,22 +74,17 @@ This repository's copy of the pieces it produces is
 
 These are integration points, deliberately isolated:
 
-1. **Release host.** `internal/config/config.go` has `ManifestURL`, defaulting to
-   a placeholder host. The workflows override it from the `LAUNCHER_MANIFEST_URL`
-   repository variable with `-ldflags`, so point that at the launcher manifest in
-   your public releases repository
-   (`https://github.com/<owner>/<releases-repo>/releases/download/launcher-stable/launcher-manifest.json`).
-   Nothing else changes. A release build refuses to run without it.
-2. **Signing key.** `internal/keys/keys.go` ships an empty keyring on purpose.
+1. **Distribution server.** `nebula-server` (this repository, `cmd/nebula-server`
+   and `server/`) serves both manifests and both packages over public HTTPS and
+   holds the only GitHub token in the system. Deploy it and point
+   `PUBLIC_BASE_URL` at it; the release workflows then sign manifests whose
+   `package.url` lives on that host. See [server/README.md](server/README.md).
+2. **Signing keys.** `internal/keys/keys.go` ships an empty keyring on purpose.
    Generate the launcher key with `nebula-release keygen -key-id launcher-release-1`
    and paste the public key in — here **and** in the launcher, which verifies the
    same document. Until then the installer refuses to install anything, with a
    clear message. A release without a real key is not a release.
-3. **Public releases repository.** `RELEASES_REPO` (variable) and
-   `RELEASES_TOKEN` (secret) are where the installer and the launcher manifests
-   are published. The three source repositories are private, so this must be a
-   public repository or a CDN.
-4. **Code signing certificate.** The EXE is unsigned, so Windows SmartScreen will
+3. **Code signing certificate.** The EXE is unsigned, so Windows SmartScreen will
    warn on first run. Buy a certificate and sign `NebulaInstaller.exe` in the
    release workflow (see `docs/BUILD.md`).
 

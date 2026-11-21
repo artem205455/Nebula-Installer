@@ -62,14 +62,13 @@ const (
 )
 
 var (
-	// ManifestURL is the public HTTPS location of the launcher's stable
-	// manifest.
+	// ManifestURL is the launcher's stable manifest, served by the Nebula
+	// distribution server (cmd/nebula-server).
 	//
-	// It must be a host a player can reach without credentials: the three source
-	// repositories are private, so releases are published to a public releases
-	// repository or a CDN and this URL points there. Every release build
-	// overrides it from the LAUNCHER_MANIFEST_URL variable, so a shipped
-	// installer always carries the URL it was published to:
+	// The server proxies the private GitHub release repositories; nothing here
+	// points at github.com, because a player cannot authenticate there. Release
+	// builds override it from LAUNCHER_MANIFEST_URL so a shipped installer always
+	// carries the URL it was published to:
 	//
 	//	-ldflags "-X github.com/nebula-client/installer/internal/config.ManifestURL=https://..."
 	ManifestURL = "https://releases.nebula-client.net/launcher/stable/launcher-manifest.json"

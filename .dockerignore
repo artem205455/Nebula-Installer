@@ -1,0 +1,7 @@
+.git
+build
+dist
+payload
+.keys
+*.key
+server/.env

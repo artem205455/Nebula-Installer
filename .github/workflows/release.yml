@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: release-installer
@@ -52,24 +52,12 @@ jobs:
         shell: bash
         env:
           LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
-          RELEASES_REPO: ${{ vars.RELEASES_REPO }}
-          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           set -euo pipefail
-          missing=0
           if [ -z "${LAUNCHER_MANIFEST_URL:-}" ]; then
-            echo "::error::LAUNCHER_MANIFEST_URL is not set"
-            missing=1
+            echo "::error::LAUNCHER_MANIFEST_URL is not set: the installer would not know where the launcher manifest is"
+            exit 1
           fi
-          if [ -z "${RELEASES_REPO:-}" ]; then
-            echo "::error::RELEASES_REPO is not set: the installer must be published somewhere public"
-            missing=1
-          fi
-          if [ -z "${RELEASES_TOKEN:-}" ]; then
-            echo "::error::RELEASES_TOKEN is not set: it publishes into RELEASES_REPO"
-            missing=1
-          fi
-          exit "$missing"
 
       - name: Build the installer
         shell: bash
@@ -89,11 +77,13 @@ jobs:
           sha256sum "$exe" > "$exe.sha256"
           cat "$exe.sha256"
 
+      # The installer itself stays in this private repository; the website serves
+      # NebulaInstaller.exe, and the releases page is where it is picked from.
       - name: Publish
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          REPO: ${{ vars.RELEASES_REPO }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           TAG="installer-stable"
@@ -110,4 +100,4 @@ jobs:
               --notes "The Nebula Installer. It installs the launcher; the launcher installs and updates the client." \
               --latest
           fi
-          echo "published https://github.com/${REPO}/releases/download/${TAG}/NebulaInstaller.exe"
+          echo "published ${REPO}@${TAG}"

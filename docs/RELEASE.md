@@ -1,28 +1,32 @@
-# Releases
+# Releases and the distribution server
 
-Three components, three independent releases, one public place to get them:
+Players never touch GitHub. Every component is published to a **private**
+repository release, and `nebula-server` (in this repository) streams those assets
+to the installer and the launcher with a token only the server holds.
 
-| Release | Workflow | Tag in the public repo | Assets |
+```
+Nebula-Client   @ client-stable    ─┐
+Nebula-Launcher @ launcher-stable  ─┼─► nebula-server ──► https://<PUBLIC_BASE_URL>/…
+Nebula-Installer@ installer-stable ─┘                        (installer download page)
+```
+
+| Release | Workflow | Private tag | Assets |
 | --- | --- | --- | --- |
-| Launcher | `Nebula-Launcher/.github/workflows/release.yml` | `launcher-stable` | `nebula-launcher-<v>.zip`, `launcher-manifest.json` |
 | Client | `Nebula-Client/.github/workflows/release.yml` | `client-stable` | `nebula-client-<v>.zip`, `client-manifest.json` |
-| Installer | `Nebula-Installer/.github/workflows/release.yml` (this repository) | `installer-stable` | `NebulaInstaller.exe`, `.sha256` |
+| Launcher | `Nebula-Launcher/.github/workflows/release.yml` | `launcher-stable` | `nebula-launcher-<v>.zip`, `launcher-manifest.json` |
+| Installer | `.github/workflows/release.yml` (this repository) | `installer-stable` | `NebulaInstaller.exe`, `.sha256` |
 
-Each tag is stable and is updated in place (`--clobber`), so the URLs never
-change and "the latest release" is never ambiguous between components:
+`nebula-server` exposes them as:
 
 ```
-https://github.com/<RELEASES_REPO>/releases/download/launcher-stable/launcher-manifest.json
-https://github.com/<RELEASES_REPO>/releases/download/client-stable/client-manifest.json
-https://github.com/<RELEASES_REPO>/releases/download/installer-stable/NebulaInstaller.exe
+https://<PUBLIC_BASE_URL>/launcher/stable/launcher-manifest.json
+https://<PUBLIC_BASE_URL>/launcher/stable/nebula-launcher-<v>.zip
+https://<PUBLIC_BASE_URL>/client/stable/client-manifest.json
+https://<PUBLIC_BASE_URL>/client/stable/nebula-client-<v>.zip
 ```
 
-`RELEASES_REPO` must be **public**: the three source repositories are private, and
-a player cannot authenticate to GitHub from the installer or the launcher.
-
-The manifests are produced by this repository's `cmd/nebula-release`, which the
-launcher's and the client's workflows check out with `NEBULA_SOURCE_TOKEN`. One
-implementation of the format means the two readers cannot drift from the writer.
+See [server/README.md](../server/README.md) for the server's configuration,
+deployment and error codes.
 
 ## 1. Generate the two signing keys (once)
 
@@ -32,85 +36,90 @@ go run ./cmd/nebula-release keygen -out keys -key-id client-release-1
 ```
 
 Each writes a `.key` (base64 Ed25519 seed — never commit it; `.gitignore` already
-excludes `*.key`) and a `.pub`.
-
-Back both up offline. Losing a private key means the installed base can no longer
-verify that component's new releases, and you have to ship a new key id; both
-keyrings support several ids at once for exactly this case.
+excludes `*.key`) and a `.pub`. Back both up offline: losing one means every
+installed copy of that component can no longer verify new releases.
 
 ## 2. Embed the public keys
 
 | Key | Goes into |
 | --- | --- |
-| `launcher-release-1` | `Nebula-Installer/internal/keys/keys.go` and `Nebula-Launcher/internal/keys/keys.go` |
+| `launcher-release-1` | `internal/keys/keys.go` here **and** `Nebula-Launcher/internal/keys/keys.go` |
 | `client-release-1` | `Nebula-Launcher/internal/keys/keys.go` only |
 
-Both keyrings ship empty, and a build with an empty entry refuses that component's
-releases with a clear message instead of trusting an unsigned manifest. That is
-the intended behaviour, not a missing feature.
+An empty entry means that component's releases are refused with a clear message —
+by design, not a bug.
 
-## 3. Configure the repositories
+## 3. Repository settings
 
-**Nebula-Installer** (Settings → Secrets and variables → Actions):
+Settings → Secrets and variables → Actions, per repository.
 
-| Kind | Name | Value |
-| --- | --- | --- |
-| Variable | `LAUNCHER_MANIFEST_URL` | public URL of `launcher-manifest.json` |
-| Variable | `RELEASES_REPO` | the public releases repository |
-| Secret | `RELEASES_TOKEN` | PAT with `contents: write` on it |
-
-**Nebula-Launcher:**
+**Nebula-Installer**
 
 | Kind | Name | Value |
 | --- | --- | --- |
-| Secret | `LAUNCHER_SIGNING_KEY` | `keys/launcher-release-1.key` |
-| Variable | `LAUNCHER_PUBKEY` | `keys/launcher-release-1.pub` |
-| Secret | `NEBULA_SOURCE_TOKEN` | PAT that can read this repository |
-| Secret | `RELEASES_TOKEN` | as above |
-| Variable | `RELEASES_REPO` | as above |
-| Variable | `LAUNCHER_MANIFEST_URL` | as above |
-| Variable | `CLIENT_MANIFEST_URL` | public URL of `client-manifest.json` |
+| Variable | `LAUNCHER_MANIFEST_URL` | `https://<PUBLIC_BASE_URL>/launcher/stable/launcher-manifest.json` |
 
-**Nebula-Client:**
+**Nebula-Launcher**
 
 | Kind | Name | Value |
 | --- | --- | --- |
-| Secret | `CLIENT_SIGNING_KEY` | `keys/client-release-1.key` |
-| Variable | `CLIENT_PUBKEY` | `keys/client-release-1.pub` |
-| Secret | `NEBULA_SOURCE_TOKEN` | PAT that can read this repository |
-| Secret | `RELEASES_TOKEN` | as above |
-| Variable | `RELEASES_REPO` | as above |
+| Secret | `LAUNCHER_SIGNING_KEY` | contents of `keys/launcher-release-1.key` |
+| Variable | `LAUNCHER_PUBKEY` | contents of `keys/launcher-release-1.pub` |
+| Secret | `NEBULA_SOURCE_TOKEN` | PAT that can read `Nebula-Installer` (the signing tool) |
+| Variable | `PUBLIC_BASE_URL` | `https://<PUBLIC_BASE_URL>` |
+| Variable | `LAUNCHER_MANIFEST_URL` | `https://<PUBLIC_BASE_URL>/launcher/stable/launcher-manifest.json` |
+| Variable | `CLIENT_MANIFEST_URL` | `https://<PUBLIC_BASE_URL>/client/stable/client-manifest.json` |
 
-`NEBULA_SOURCE_TOKEN` is needed because the signing tool lives here. A
-fine-grained token with **read** access to `Nebula-Installer` is enough.
+**Nebula-Client**
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `CLIENT_SIGNING_KEY` | contents of `keys/client-release-1.key` |
+| Variable | `CLIENT_PUBKEY` | contents of `keys/client-release-1.pub` |
+| Secret | `NEBULA_SOURCE_TOKEN` | PAT that can read `Nebula-Installer` |
+| Variable | `PUBLIC_BASE_URL` | `https://<PUBLIC_BASE_URL>` |
+
+`PUBLIC_BASE_URL` is what makes the manifests point at the server: the release
+workflows sign `package.url` as `${PUBLIC_BASE_URL}/<component>/stable/<file>`.
+Publishing a manifest with a different base URL is the one mistake the server can
+detect for you (`STRICT_MANIFEST_URL=1`).
+
+The server itself needs one secret of its own, in the container's environment (not
+in GitHub): `GITHUB_TOKEN` — a fine-grained PAT, **Contents: Read-only** on
+`Nebula-Launcher` and `Nebula-Client`.
 
 ## 4. Cut a release
 
-```bash
-# launcher (in Nebula-Launcher; the tag must match internal/config)
-git tag launcher-v1.0.0 && git push origin launcher-v1.0.0
+Order matters only for the first release: the launcher must be able to find a
+published client, and the installer must be able to find a published launcher.
 
-# client (in Nebula-Client; the tag must match gradle.properties)
+```bash
+# 1. client (in Nebula-Client; the tag must match gradle.properties)
 git tag client-v1.0.0 && git push origin client-v1.0.0
 
-# installer (in this repository)
+# 2. launcher (in Nebula-Launcher; the tag must match internal/config)
+git tag launcher-v1.0.0 && git push origin launcher-v1.0.0
+
+# 3. installer (in this repository)
 git tag v1.0.0 && git push origin v1.0.0
 ```
 
-Each workflow refuses to publish when its version does not match the source, when
-a secret is missing, or when the signature does not re-verify against the public
-key. None of them builds another component: the launcher is built in the
-launcher's repository, the client in the client's, the installer here.
+Each workflow refuses to publish when the version does not match the source, when
+a secret or variable is missing, or when the signature does not re-verify against
+the public key. No component is built by another repository.
 
-## 5. What a release contains
+Within `ASSET_CACHE_TTL` (a minute by default) the server serves the new release.
+
+## 5. What each release contains
 
 * **launcher** — `Nebula.exe` in a zip, plus `launcher-manifest.json`
-  (`component: launcher`, `entrypoint: Nebula.exe`, `key_id: launcher-release-1`).
+  (`component: launcher`, `entrypoint: Nebula.exe`, `key_id: launcher-release-1`,
+  `package.url` on the server).
 * **client** — `mods/NebulaClient-<v>.jar` and `nebula-files.json` in a zip, plus
   `client-manifest.json` (`component: client`, no entrypoint,
   `key_id: client-release-1`).
-* **installer** — the installer executable and its `.sha256`. It has no manifest:
-  it does not update itself.
+* **installer** — the executable and its `.sha256`. It has no manifest: it does
+  not update itself.
 
 ## 6. Verify a release by hand
 
@@ -121,8 +130,16 @@ go run ./cmd/nebula-release verify \
   -pubkey keys/launcher-release-1.pub
 ```
 
-Anyone can do this with only the public key; `docs/SIGNING.md` describes the
-exact bytes that are signed.
+And through the server:
+
+```bash
+curl -s  https://<PUBLIC_BASE_URL>/launcher/stable/launcher-manifest.json | head -c 300
+curl -sI https://<PUBLIC_BASE_URL>/launcher/stable/nebula-launcher-1.0.0.zip
+curl -sI -H "Range: bytes=0-99" https://<PUBLIC_BASE_URL>/client/stable/nebula-client-1.0.0.zip
+```
+
+The second call must show the exact size from the manifest; the third must answer
+`206` with a `Content-Range`.
 
 ## Key rotation
 
@@ -134,8 +151,10 @@ exact bytes that are signed.
 
 ## Forbidden by design
 
-* A token, key or password inside the source or the executables.
-* Signing on a laptop with an unbacked-up key: CI is the only place the key is
-  decrypted, from a secret.
-* Publishing when the public key does not re-verify, or when the component field
-  does not match what the release claims to be.
+* A token, key or password inside the applications or the manifests. The only
+  token is the server's, and it never reaches a client.
+* Signing on a laptop with an unbacked-up key: CI is the only place a signing key
+  is decrypted, from a secret.
+* Publishing when the signature does not re-verify, when the component field is
+  wrong, or when the client manifest names an entrypoint.
+* Re-signing a manifest on the server: it proxies the bytes it was given.
