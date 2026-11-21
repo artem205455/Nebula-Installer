@@ -66,17 +66,27 @@ wails build -tags dev -ldflags "-X github.com/nebula-client/installer/internal/c
 Never ship a `dev` build: `keys.Resolve` only honours `NEBULA_RELEASE_PUBKEY`
 when the `dev` tag is present, and `SkipSignature` is refused otherwise.
 
-## Icons and version information
+## Logo and window icon
 
-`wails build` picks up two optional Windows resources:
+The interface uses one file, `frontend/dist/logo.png`:
 
-* `build/appicon.png` — 256×256 PNG exported from `frontend/dist/logo.svg`.
-  Without it the EXE keeps the default Wails icon.
+* title bar on the first two screens — 18 px high;
+* installation screen — 104 px high, centred.
+
+It is drawn with `object-fit: contain`, so it is never stretched or cropped
+whatever its aspect ratio. A PNG with a transparent background looks best on the
+dark window. While `logo.png` is missing the project's `logo.svg` is shown
+instead, so the window never renders a broken image.
+
+`wails build` also picks up two optional Windows resources:
+
+* `build/appicon.png` — a square 256×256 PNG (ideally the same mark on a
+  transparent background). Without it the EXE keeps the default Wails icon.
 * `build/windows/info.json` — product name, version and copyright shown in
   Explorer's file properties.
 
-Neither is required for the installer to work. Export the SVG once and commit the
-PNG so release builds are consistent.
+Neither is required for the installer to work. Export the mark once and commit
+the PNGs so release builds are consistent.
 
 ## Code signing
 

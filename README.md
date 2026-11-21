@@ -10,28 +10,30 @@ folder, writes an installation record and creates a desktop shortcut. Every step
 reports real progress and can be cancelled.
 
 ```
-+--------------------- 430 x 520, frameless  ---------------------+
-|  Nebula                                          -    x         |
++--------------------- 430 x 520, frameless ---------------------+
+|  [logo] NEBULA                                    -    x       |
 |                                                                 |
-|                          ( logo )                               |
-|                       Nebula Client                             |
-|            Minecraft Java Edition 1.8.9 - Forge                 |
 |                                                                 |
-|  INSTALL FOLDER                                                 |
-|  [ C:\Users\you\AppData\Local\Nebula\Client ]      [ Browse ]   |
-|  Version 1.4.2 is already installed.                            |
-|  [x] Create a desktop shortcut                                  |
-|  [                Install                ]                      |
-|  -------------------------------------------------------------  |
-|  Latest 1.4.2                                       v1.0.0      |
+|                                                    [ Далее ]    |
 +-----------------------------------------------------------------+
 ```
+
+Three screens, nothing else:
+
+1. **welcome** — the Nebula mark in the top-left corner and a Next button.
+2. **settings** — the install folder with Browse, one "Create a desktop
+   shortcut" checkbox, and Start installation. The folder is resolved, created
+   and write-probed before anything is downloaded.
+3. **installing** — the mark centred, the progress bar and the percentage, both
+   fed by the real installation progress; then a short "done" state, or a
+   message with the log one click away.
 
 ## What works today
 
 | Requirement | Where |
 | --- | --- |
 | Install folder selection, created on demand | `app.go`, `internal/paths` |
+| Folder preflight (path, creation, write access) before the download | `internal/installer`, `app.go` |
 | Download of the stable release with real progress | `internal/download` |
 | SHA-256 verification of the downloaded bytes | `internal/verify`, `internal/installer` |
 | Ed25519 signature verification of the manifest | `internal/manifest`, `internal/keys`, `internal/verify` |
@@ -73,10 +75,11 @@ These are integration points, deliberately isolated:
 ├── app.go                       UI boundary: bound methods, events, state
 ├── wails.json                   Wails project config (no Node build step)
 ├── frontend/dist/               Hand written HTML/CSS/JS, embedded as is
-│   ├── index.html
-│   ├── styles.css
-│   ├── app.js                   Bindings, events, i18n (en/ru), design mock
-│   └── logo.svg
+│   ├── index.html               Three screens: welcome, settings, installing
+│   ├── styles.css               Dark surface, blue accent from the mark
+│   ├── app.js                   Bindings, events, i18n (ru/en), design mock
+│   ├── logo.png                 The Nebula mark (add the exported file here)
+│   └── logo.svg                 Fallback mark, used until logo.png exists
 ├── internal/
 │   ├── archive/                 Safe zip extraction
 │   ├── config/                  Constants and build-time overridable defaults
