@@ -28,9 +28,19 @@ Assign both TCP ports to this Plugged.host server:
 Port **39079 is reserved** for the existing installer service. This Go program
 does not bind, inspect, stop, or modify it.
 
-## Environment variables
+## GitHub token file (for panels without environment variables)
 
-Set these in the panel's environment-variable section. Do not commit secrets.
+If the panel has no environment-variable section, create this file using its file manager or SFTP:
+
+`secrets/github-token.txt`
+
+Paste the fine-grained GitHub token as the file's only contents. Do not add quotes, `GITHUB_TOKEN=`, or other text. Save the file and restart the server. The `secrets/` directory is already excluded by `.gitignore`, so the token must never be committed or included in a ZIP.
+
+The server reads `GITHUB_TOKEN` from the process environment when present; otherwise it reads `secrets/github-token.txt` relative to the project root. Keep the file private and restrict its permissions if the panel supports that.
+
+## Optional environment variables
+
+These settings are optional. The Go entry point has defaults for both ports and public URLs, so they do not need to be created in the panel.
 
 | Variable | Value |
 | --- | --- |
