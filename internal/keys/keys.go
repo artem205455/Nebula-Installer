@@ -37,7 +37,7 @@ var ErrNotConfigured = errors.New("release signing key is not configured in this
 // both ids, then sign manifests with the new id. Old ids stay as long as you
 // still accept older releases.
 var Keyring = map[string]string{
-	DefaultKeyID: "",
+	DefaultKeyID: "vsrlW7yitFY3hf9pEyWdN56CBgJJl0FS/27V1KF1Ns0=",
 }
 
 // Resolve returns the public key for keyID.
