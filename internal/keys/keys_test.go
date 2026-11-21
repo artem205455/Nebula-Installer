@@ -36,8 +36,19 @@ func TestResolveUnknownKey(t *testing.T) {
 }
 
 func TestResolveEmptyKeyringFails(t *testing.T) {
-	// The shipped keyring is empty on purpose: a release build without an
-	// embedded key must refuse to install rather than trust anything.
+	// A build whose keyring entry is still empty must refuse to install rather
+	// than trust anything. The shipped keyring may already carry the real key, so
+	// the entry is emptied here and restored afterwards; what is under test is
+	// the refusal, not whether a key has been embedded yet.
+	previous, existed := keys.Keyring[keys.DefaultKeyID]
+	keys.Keyring[keys.DefaultKeyID] = ""
+	t.Cleanup(func() {
+		if existed {
+			keys.Keyring[keys.DefaultKeyID] = previous
+			return
+		}
+		delete(keys.Keyring, keys.DefaultKeyID)
+	})
 	if _, err := keys.Resolve(keys.DefaultKeyID); !errors.Is(err, keys.ErrNotConfigured) {
 		t.Fatalf("got %v, want ErrNotConfigured", err)
 	}
