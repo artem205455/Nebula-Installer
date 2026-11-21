@@ -53,6 +53,7 @@ use it directly.
 | `keys` | trust store | env override compiled out of release builds |
 | `cryptogcm` | sealed packages | chunked AES-256-GCM with per-chunk nonces and AAD-bound header |
 | `pack` | build archives | byte-identical output for identical input |
+| `filemanifest` | describe an assembled payload | refuses symlinks, never lists itself, fails when a `-require` path is missing |
 | `paths` | folders | `%VAR%` expansion, writability probe, stale temp sweep |
 | `version` | comparisons | prerelease-aware semver precedence |
 
