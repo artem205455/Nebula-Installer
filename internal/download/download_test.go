@@ -154,7 +154,6 @@ func TestFetchHonoursCancellation(t *testing.T) {
 	}
 }
 
-
 func TestFetchRejectsAnnouncedSizeMismatch(t *testing.T) {
 	var hits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

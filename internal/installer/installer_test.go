@@ -360,7 +360,6 @@ func mustWrite(t *testing.T, path, content string) {
 	}
 }
 
-
 func TestForeignFolderIsRefused(t *testing.T) {
 	rel := newRelease(t)
 	target := filepath.Join(t.TempDir(), "Documents")

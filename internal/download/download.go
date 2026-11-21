@@ -190,6 +190,9 @@ func attemptFetch(ctx context.Context, rawURL, dst string, opts Options) (*Resul
 	if total > 0 && written != total {
 		return nil, fmt.Errorf("%w: received %d of %d bytes", ErrIncomplete, written, total)
 	}
+	// The copy can finish inside the throttle window, so report the final state
+	// explicitly: the caller must never be left with progress that stops short.
+	pw.finish()
 	return &Result{Path: dst, SHA256: hex.EncodeToString(hasher.Sum(nil)), Size: written}, nil
 }
 
@@ -314,6 +317,17 @@ func (w *progressWriter) emit() {
 		return
 	}
 	w.last = time.Now()
+	w.callback(w.snapshot())
+}
+
+// finish delivers one final snapshot with the real byte count. Without it a
+// download that completes inside the throttle window would leave the last
+// report at the first sample, and the UI would appear to stall just short of
+// the end.
+func (w *progressWriter) finish() {
+	if w.callback == nil {
+		return
+	}
 	w.callback(w.snapshot())
 }
 

@@ -193,7 +193,10 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	var warnings []string
 
 	// --- download -----------------------------------------------------------
-	packagePath := filepath.Join(tmpDir, "package."+m.Package.ArchiveFormat())
+	// The downloaded file is the ciphertext of an encrypted release, while the
+	// decrypted archive is written as "package.zip". They must never share a
+	// path: opening the output would truncate the input before it is read.
+	packagePath := filepath.Join(tmpDir, "download."+m.Package.ArchiveFormat())
 	dlCtx, cancelDownload := context.WithTimeout(ctx, config.DownloadTimeout)
 	defer cancelDownload()
 
@@ -458,6 +461,9 @@ func verifyManifest(m *manifest.Manifest, opt *Options) error {
 // decryptFile opens an AES-256-GCM container onto disk and reports the key id
 // recorded inside it, so the caller can cross-check it against the manifest.
 func decryptFile(key []byte, src, dst string) (string, error) {
+	if filepath.Clean(src) == filepath.Clean(dst) {
+		return "", errors.New("decrypt: the output would overwrite the input")
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return "", err
