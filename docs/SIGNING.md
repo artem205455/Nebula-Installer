@@ -32,19 +32,24 @@ attempt to change a value breaks it immediately.
 
 The canonical form is defined by `manifest.SigningPayload()`:
 
-1. Field order is fixed: `schema`, `channel`, `version`, `released_at`, `notes`,
-   `entrypoint`, `required_installer`, `package`.
+1. Field order is fixed: `schema`, `component`, `channel`, `version`,
+   `released_at`, `notes`, `entrypoint`, `required_installer`, `package`.
 2. `package` expands to `url`, `size`, `sha256`, `format`, `compression`,
    `encrypted`, `key_id` in that order.
-3. `notes`, `required_installer`, `compression`, `encrypted` and the package
-   `key_id` are omitted when empty/false (`omitempty`).
-4. `released_at` is normalised to UTC and encoded as RFC 3339.
-5. `package.sha256` is lowercased hex.
-6. The result is compact JSON: no indentation, no newlines, UTF-8, and with Go's
+3. `component` is part of the signed bytes: a client package cannot be re-signed
+   or replayed as a launcher update, and the two documents never sign to the same
+   payload.
+4. `notes`, `entrypoint`, `required_installer`, `compression`, `encrypted` and the
+   package `key_id` are omitted when empty/false (`omitempty`) — which is why a
+   client manifest, which must not name an entrypoint, differs from a launcher one
+   by that field alone when everything else matches.
+5. `released_at` is normalised to UTC and encoded as RFC 3339.
+6. `package.sha256` is lowercased hex.
+7. The result is compact JSON: no indentation, no newlines, UTF-8, and with Go's
    default HTML escaping, i.e. the characters `<`, `>` and `&` inside strings
    appear as `\u003c`, `\u003e`, `\u0026`.
 
-Point 6 is the one non-obvious rule. A third-party verifier that re-serialises
+Point 7 is the one non-obvious rule. A third-party verifier that re-serialises
 the payload with a different JSON library should either match that escaping or,
 more simply, hash nothing itself and instead compare the values by using the Go
 implementation:
@@ -63,14 +68,18 @@ bytes were signed; anyone can recompute it with `nebula-release verify`.
 `internal/installer/verifyManifest` does the following, in order, before a single
 byte of the package is requested:
 
-1. The manifest parses as JSON and satisfies `Validate()`: schema 1, a channel,
-   a version, a release date, a plain `.exe` entrypoint, an `https` package URL
-   without embedded credentials, a positive size, a 64-character hex digest, a
-   supported format and a 64-byte signature.
-2. The channel equals the one this build tracks (`stable`). A `beta` manifest
+1. The manifest parses as JSON and satisfies `Validate()`: schema 2, a known
+   `component` (a launcher release must name a plain `.exe` entrypoint, a client
+   release must name none), a channel, a version, a release date, an `https`
+   package URL without embedded credentials, a positive size, a 64-character hex
+   digest, a supported format and a 64-byte signature.
+2. The component is `launcher`: this installer installs the launcher and nothing
+   else, and a client package is refused here rather than installed as an
+   application.
+3. The channel equals the one this build tracks (`stable`). A `beta` manifest
    cannot be replayed into a stable installer even if it is correctly signed.
-3. `required_installer` is satisfied by the running installer version.
-4. The Ed25519 signature verifies against the key `key_id` names.
+4. `required_installer` is satisfied by the running installer version.
+5. The Ed25519 signature verifies against the key `key_id` names.
 
 Failure at any point is `ErrSignature` (or `ErrManifest`), the UI shows a
 localised message and nothing is downloaded or written.
