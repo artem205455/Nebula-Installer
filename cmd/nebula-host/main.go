@@ -32,8 +32,8 @@ func main() {
 		Level: logLevel(),
 	}))
 
-	if strings.TrimSpace(os.Getenv("GITHUB_TOKEN")) == "" {
-		logger.Error("GITHUB_TOKEN is required; configure it in the panel environment")
+	if strings.TrimSpace(releaseserve.FromEnv(version).Token) == "" {
+		logger.Error("GitHub token missing: set GITHUB_TOKEN or create secrets/github-token.txt")
 		os.Exit(2)
 	}
 
