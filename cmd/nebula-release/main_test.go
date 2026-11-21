@@ -242,3 +242,60 @@ func TestBuildRefusesArchiveWithoutEntrypoint(t *testing.T) {
 		t.Fatalf("error = %v, want it to mention the entrypoint", err)
 	}
 }
+
+// TestBuildRefusesPlainHTTPWithoutTheFlag pins the one gate between an https
+// release and a plain http one: publishing over http is explicit, and the flag
+// only ever covers the host of -base-url.
+func TestBuildRefusesPlainHTTPWithoutTheFlag(t *testing.T) {
+	dir := t.TempDir()
+	payload := filepath.Join(dir, "payload")
+	if err := os.MkdirAll(payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(payload, "Nebula.exe"), []byte("launcher"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	seed, _ := signing.NewKeyPair()
+	keyPath := filepath.Join(dir, "test.key")
+	if err := os.WriteFile(keyPath, []byte(base64.StdEncoding.EncodeToString(seed)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	args := []string{
+		"-src", payload,
+		"-out", filepath.Join(dir, "dist"),
+		"-version", "1.2.3",
+		"-component", "launcher",
+		"-base-url", "http://151.115.98.31:39081/launcher/stable",
+		"-key", keyPath,
+		"-key-id", "launcher-release-1",
+		"-released-at", "2025-03-01T12:00:00Z",
+	}
+	if err := cmdBuild(args); err == nil {
+		t.Fatal("a plain http package URL must not be signed without -allow-plain-http")
+	}
+
+	if err := cmdBuild(append(args, "-allow-plain-http")); err != nil {
+		t.Fatalf("with -allow-plain-http the release must be signed: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "dist", "launcher-manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"url": "http://151.115.98.31:39081/launcher/stable/nebula-launcher-1.2.3.zip"`) {
+		t.Fatalf("unexpected manifest:\n%s", data)
+	}
+	// The signed bytes must still be a valid manifest under the policy that
+	// allows exactly that host, and not one that allows anything.
+	if _, err := manifest.ParseWithPolicy(data, manifest.Policy{
+		AllowHTTPHosts: []string{"151.115.98.31:39081"},
+	}); err != nil {
+		t.Fatalf("the signed manifest does not validate: %v", err)
+	}
+	if _, err := manifest.ParseWithPolicy(data, manifest.Policy{
+		AllowHTTPHosts: []string{"151.115.98.31:39080"},
+	}); err == nil {
+		t.Fatal("the plain http URL must be refused for any other host")
+	}
+}

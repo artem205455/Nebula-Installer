@@ -22,6 +22,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -223,6 +224,8 @@ func cmdManifest(args []string) error {
 	packageKeyID := fs.String("package-key-id", "", "key id of the AES key")
 	prefix := fs.String("prefix", "", "folder inside the archive, if it was packed with one")
 	out := fs.String("out", "", "output file (default dist/<component>-manifest.json)")
+	allowPlainHTTP := fs.Bool("allow-plain-http", false,
+		"sign a plain http package URL (the host must be the one -url names)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -273,7 +276,12 @@ func cmdManifest(args []string) error {
 			KeyID:       *packageKeyID,
 		},
 	}
-	if err := m.ValidateContent(); err != nil {
+	if err := m.ValidateContentWithPolicy(plainHTTPPolicy(*allowPlainHTTP, *packageURL)); err != nil {
+		if strings.Contains(err.Error(), "must use https") {
+			return fmt.Errorf("manifest: %w\n"+
+				"publishing over plain http needs -allow-plain-http, and the host in -url must be the "+
+				"one that flag is used for", err)
+		}
 		return fmt.Errorf("manifest: %w", err)
 	}
 	if err := signManifest(m, priv); err != nil {
@@ -313,6 +321,8 @@ func cmdBuild(args []string) error {
 	releasedAt := fs.String("released-at", "", "RFC3339 release timestamp, defaults to now")
 	encrypted := fs.Bool("encrypted", false, "seal the archive with AES-256-GCM")
 	packageKeyID := fs.String("package-key-id", "", "key id of the AES key")
+	allowPlainHTTP := fs.Bool("allow-plain-http", false,
+		"publish over plain http: -base-url's host is then the only http host accepted")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -347,6 +357,7 @@ func cmdBuild(args []string) error {
 	if err := removeIfExists(output); err != nil {
 		return err
 	}
+	packageURL := strings.TrimRight(*baseURL, "/") + "/" + fileName
 
 	zipRes, err := pack.Zip(context.Background(), pack.Options{
 		SourceDir: *src,
@@ -375,7 +386,7 @@ func cmdBuild(args []string) error {
 		RequiredInstaller: *minInstaller,
 		KeyID:             *keyID,
 		Package: manifest.Package{
-			URL:         strings.TrimRight(*baseURL, "/") + "/" + fileName,
+			URL:         packageURL,
 			Size:        zipRes.Size,
 			SHA256:      zipRes.SHA256,
 			Format:      "zip",
@@ -384,7 +395,12 @@ func cmdBuild(args []string) error {
 			KeyID:       *packageKeyID,
 		},
 	}
-	if err := m.ValidateContent(); err != nil {
+	if err := m.ValidateContentWithPolicy(plainHTTPPolicy(*allowPlainHTTP, packageURL)); err != nil {
+		if strings.Contains(err.Error(), "must use https") {
+			return fmt.Errorf("build: %w\n"+
+				"publishing over plain http needs -allow-plain-http, and the host in -base-url must be "+
+				"the one that flag is used for", err)
+		}
 		return fmt.Errorf("build: %w", err)
 	}
 	if err := signManifest(m, priv); err != nil {
@@ -416,6 +432,8 @@ func cmdVerify(args []string) error {
 	pkgPath := fs.String("package", "", "archive to verify against the manifest")
 	pubPath := fs.String("pubkey", "", "public key file")
 	pubEnv := fs.String("pubkey-env", "", "environment variable holding the base64 public key")
+	allowPlainHTTP := fs.Bool("allow-plain-http", false,
+		"accept a plain http package URL (the host the manifest names)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -424,7 +442,23 @@ func cmdVerify(args []string) error {
 	if err != nil {
 		return err
 	}
-	m, err := manifest.Parse(data)
+	// The signature covers the URL, so verifying it says nothing about the
+	// scheme: accepting plain http here is about reading back what was signed,
+	// not about trusting a new host. The host is taken from the document, and
+	// only when the operator asks for it.
+	policy := manifest.Policy{}
+	if *allowPlainHTTP {
+		var probe struct {
+			Package struct {
+				URL string `json:"url"`
+			} `json:"package"`
+		}
+		if err := json.Unmarshal(data, &probe); err != nil {
+			return fmt.Errorf("verify: %w", err)
+		}
+		policy = plainHTTPPolicy(true, probe.Package.URL)
+	}
+	m, err := manifest.ParseWithPolicy(data, policy)
 	if err != nil {
 		return err
 	}
@@ -472,6 +506,24 @@ func cmdVerify(args []string) error {
 }
 
 /* ---------- helpers ---------- */
+
+// plainHTTPPolicy builds the transport policy a manifest is signed or verified
+// against.
+//
+// Signing an http package URL is a deliberate act: it needs -allow-plain-http,
+// and even then the only host accepted is the one the URL being signed names.
+// Everything else stays https-only, which is what the installer and the launcher
+// enforce when they read the result.
+func plainHTTPPolicy(allow bool, rawURL string) manifest.Policy {
+	if !allow {
+		return manifest.Policy{}
+	}
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !strings.EqualFold(u.Scheme, "http") || strings.TrimSpace(u.Host) == "" {
+		return manifest.Policy{}
+	}
+	return manifest.Policy{AllowHTTPHosts: []string{u.Host}}
+}
 
 // signManifest signs the canonical payload and stores the signature.
 func signManifest(m *manifest.Manifest, priv ed25519.PrivateKey) error {

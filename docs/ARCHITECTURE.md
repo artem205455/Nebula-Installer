@@ -46,7 +46,7 @@ use it directly.
 
 | Package | Responsibility | Notable guarantee |
 | --- | --- | --- |
-| `download` | stream to disk | HTTPS only, `Accept-Encoding: identity`, retries only transient failures, never retries a 4xx, size verified after copy |
+| `download` | stream to disk | HTTPS only, except the one plain http host this build's manifest URL names, `Accept-Encoding: identity`, retries only transient failures, never retries a 4xx, size verified after copy |
 | `archive` | unpack | every entry passes `SecureJoin` before the disk is touched |
 | `manifest` | parse and validate | signature covers a canonical re-serialisation, not the raw file |
 | `verify` | hashes and signatures | constant-time digest comparison |

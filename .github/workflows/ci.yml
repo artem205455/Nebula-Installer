@@ -115,6 +115,30 @@ jobs:
             exit 1
           fi
 
+          # A plain http package URL is refused by default, and signing one takes
+          # -allow-plain-http. That is how the deployed http:// distribution
+          # server is published, and it must stay a deliberate act.
+          if go run ./cmd/nebula-release build \
+               -src "$work/launcher" -out "$work/dist-http" \
+               -component launcher -version 0.0.0 \
+               -base-url http://151.115.98.31:39081/launcher/stable \
+               -key "$work/keys/launcher-release-1.key" >/dev/null 2>&1; then
+            echo "::error::a plain http package URL was signed without -allow-plain-http"
+            exit 1
+          fi
+          go run ./cmd/nebula-release build \
+            -src "$work/launcher" -out "$work/dist-http" \
+            -component launcher -version 0.0.0 -channel stable \
+            -base-url http://151.115.98.31:39081/launcher/stable \
+            -key "$work/keys/launcher-release-1.key" -key-id launcher-release-1 \
+            -allow-plain-http
+          grep -q '"url": "http://151.115.98.31:39081/launcher/stable/nebula-launcher-0.0.0.zip"' \
+            "$work/dist-http/launcher-manifest.json"
+          go run ./cmd/nebula-release verify \
+            -manifest "$work/dist-http/launcher-manifest.json" \
+            -package "$work/dist-http/nebula-launcher-0.0.0.zip" \
+            -pubkey "$work/keys/launcher-release-1.pub" -allow-plain-http
+
   build:
     name: build
     runs-on: windows-latest

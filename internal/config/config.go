@@ -4,6 +4,8 @@ package config
 
 import (
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -81,4 +83,24 @@ var (
 // UserAgent identifies the installer to the release host.
 func UserAgent() string {
 	return fmt.Sprintf("%s-Installer/%s (%s)", ProductShortName, InstallerVersion, Channel)
+}
+
+// PlainHTTPHosts lists the "host:port" values for which a plain http release URL
+// is accepted.
+//
+// It is derived from ManifestURL, never from an environment variable and never
+// from a manifest: a build published over https allows no plain http at all, and
+// a build whose manifest URL is http allows it for that one host and nowhere
+// else. A signed manifest that points at another http host is refused even
+// though its signature is valid — that is the point of deriving the list here.
+func PlainHTTPHosts() []string {
+	u, err := url.Parse(strings.TrimSpace(ManifestURL))
+	if err != nil || !strings.EqualFold(u.Scheme, "http") {
+		return nil
+	}
+	host := strings.TrimSpace(u.Host)
+	if host == "" {
+		return nil
+	}
+	return []string{host}
 }
