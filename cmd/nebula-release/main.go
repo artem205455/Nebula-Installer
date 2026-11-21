@@ -6,11 +6,12 @@
 //
 // Commands:
 //
-//	nebula-release keygen    -out keys -key-id nebula-release-1
-//	nebula-release pack      -src payload -version 1.0.0 -out dist
-//	nebula-release manifest  -package dist/payload.zip -version 1.0.0 -url https://... -key-env NEBULA_SIGNING_KEY
-//	nebula-release build     -src payload -version 1.0.0 -base-url https://... -key-env NEBULA_SIGNING_KEY
-//	nebula-release verify    -manifest dist/manifest.json -package dist/payload.zip -pubkey keys/nebula-release-1.pub
+//	nebula-release keygen        -out keys -key-id nebula-release-1
+//	nebula-release filemanifest  -src payload -client 1.0.0 -require Nebula.exe
+//	nebula-release pack          -src payload -version 1.0.0 -out dist
+//	nebula-release manifest      -package dist/payload.zip -version 1.0.0 -url https://... -key-env NEBULA_SIGNING_KEY
+//	nebula-release build         -src payload -version 1.0.0 -base-url https://... -key-env NEBULA_SIGNING_KEY
+//	nebula-release verify        -manifest dist/manifest.json -package dist/payload.zip -pubkey keys/nebula-release-1.pub
 package main
 
 import (
@@ -28,6 +29,7 @@ import (
 
 	"github.com/nebula-client/installer/internal/archive"
 	"github.com/nebula-client/installer/internal/config"
+	"github.com/nebula-client/installer/internal/filemanifest"
 	"github.com/nebula-client/installer/internal/keys"
 	"github.com/nebula-client/installer/internal/manifest"
 	"github.com/nebula-client/installer/internal/pack"
@@ -44,6 +46,8 @@ func main() {
 	switch os.Args[1] {
 	case "keygen":
 		err = cmdKeygen(os.Args[2:])
+	case "filemanifest":
+		err = cmdFileManifest(os.Args[2:])
 	case "pack":
 		err = cmdPack(os.Args[2:])
 	case "manifest":
@@ -69,14 +73,57 @@ func main() {
 func usage() {
 	fmt.Fprint(os.Stderr, `nebula-release — Nebula Client release tool
 
-  keygen    create an Ed25519 signing key pair
-  pack      build the reproducible release archive
-  manifest  sign a manifest for an existing archive
-  build     pack + manifest in one step
-  verify    verify a manifest and its archive
+  keygen        create an Ed25519 signing key pair
+  filemanifest  write nebula-files.json over an assembled payload
+  pack          build the reproducible release archive
+  manifest      sign a manifest for an existing archive
+  build         pack + manifest in one step
+  verify        verify a manifest and its archive
 
 Run "nebula-release <command> -h" for the flags of a command.
 `)
+}
+
+/* ---------- filemanifest ---------- */
+
+// cmdFileManifest writes the checksum manifest that ships inside the
+// installation. It runs after the launcher's and the client's artefacts have been
+// assembled into the payload and before the archive is packed, so the document
+// describes the tree that is actually installed.
+func cmdFileManifest(args []string) error {
+	fs := flag.NewFlagSet("filemanifest", flag.ContinueOnError)
+	src := fs.String("src", "payload", "payload folder whose files are described")
+	out := fs.String("out", "", "output file (default <src>/nebula-files.json)")
+	client := fs.String("client", "", "client version recorded in the document")
+	channel := fs.String("channel", config.Channel, "release channel recorded in the document")
+	excludes := fs.String("exclude", ".git/**,*.log,*.tmp,Thumbs.db,.DS_Store", "comma separated exclude patterns")
+	require := fs.String("require", config.DefaultEntrypoint,
+		"comma separated paths that must exist, e.g. Nebula.exe,mods/NebulaClient-1.0.0.jar")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*client) == "" {
+		return errors.New("filemanifest: -client is required")
+	}
+
+	result, err := filemanifest.Write(context.Background(), filemanifest.Options{
+		SourceDir: *src,
+		Output:    *out,
+		Client:    strings.TrimPrefix(*client, "v"),
+		Channel:   *channel,
+		Excludes:  splitList(*excludes),
+		Require:   splitList(*require),
+	})
+	if err != nil {
+		return err
+	}
+	total := int64(0)
+	for _, entry := range result.Files {
+		total += entry.Size
+	}
+	fmt.Printf("filemanifest: %d file(s), %s, client %s, channel %s\n",
+		len(result.Files), bytesLabel(total), result.Client, result.Channel)
+	return nil
 }
 
 /* ---------- keygen ---------- */
