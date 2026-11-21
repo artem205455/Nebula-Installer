@@ -235,10 +235,13 @@ func writeZip(t *testing.T, fill func(*zip.Writer) error) string {
 
 
 func TestExtractZipSkipsPlaceholderEntries(t *testing.T) {
-	// "zip -r ." style archives contain "./" entries; they carry no content and
-	// must not fail the whole installation.
+	// "zip -r ." style archives carry a directory entry for "./"; it has no
+	// content and must not fail the whole installation.
 	zipPath := writeZip(t, func(zw *zip.Writer) error {
-		for _, name := range []string{"./", ".", "Nebula.exe"} {
+		if _, err := zw.CreateHeader(&zip.FileHeader{Name: "./"}); err != nil {
+			return err
+		}
+		for _, name := range []string{".", "Nebula.exe"} {
 			w, err := zw.Create(name)
 			if err != nil {
 				return err
