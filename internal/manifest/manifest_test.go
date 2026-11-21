@@ -239,7 +239,6 @@ func TestSchemaMustMatch(t *testing.T) {
 	}
 }
 
-
 func TestPlainHTTPPackageURLNeedsTheConfiguredHost(t *testing.T) {
 	m := launcherManifest()
 	m.Package.URL = "http://151.115.98.31:39081/launcher/stable/nebula-launcher-1.0.0.zip"
