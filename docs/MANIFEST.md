@@ -1,64 +1,74 @@
 # Release manifest
 
-`manifest.json` is the single document the installer trusts. It is small, signed,
-and published next to the package it describes.
+`launcher-manifest.json` and `client-manifest.json` are the two documents the
+Nebula components trust. They share one format, and each names the component it
+belongs to inside the signed bytes.
 
 A real one looks like this (`nebula-release build` writes it, see
 `manifest.example.json` in this folder):
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
+  "component": "launcher",
   "channel": "stable",
-  "version": "1.4.2",
+  "version": "1.0.0",
   "released_at": "2025-03-01T12:00:00Z",
-  "notes": "Nebula HUD: fixed blur on Intel GPUs",
+  "notes": "Nebula Launcher: first stable release",
   "entrypoint": "Nebula.exe",
   "required_installer": "1.0.0",
   "package": {
-    "url": "https://github.com/nebula-client/releases/releases/download/v1.4.2/nebula-client-1.4.2.zip",
-    "size": 268435456,
+    "url": "https://github.com/nebula-client/releases/releases/download/launcher-stable/nebula-launcher-1.0.0.zip",
+    "size": 9449984,
     "sha256": "9f2c…64 hex characters…",
     "format": "zip",
     "compression": "deflate",
     "encrypted": false
   },
   "signature": "base64 Ed25519 signature over the canonical payload",
-  "key_id": "nebula-release-1"
+  "key_id": "launcher-release-1"
 }
 ```
 
 ## Fields
 
-`schema` (integer, required) — manifest format version. This installer accepts `1`
-and refuses anything else, because a newer schema may mean fields it would ignore.
+`schema` (integer, required) — manifest format version. This tool writes and both
+readers accept `2`; anything else is refused, because a newer schema may mean
+fields they would ignore.
 
-`channel` (string, required) — release channel. The installer only accepts the
-channel it was built for (`stable`). This is what stops a correctly signed beta
-manifest from being served to stable users.
+`component` (string, required, **signed**) — `launcher` or `client`.
 
-`version` (string, required) — product version, semver. Shown in the UI, stored in
-the installation record, compared with what is already installed.
+* The installer accepts only `launcher`: it installs the launcher and nothing
+  else, and refusing here happens before a byte is downloaded.
+* The launcher accepts `launcher` for its own update and `client` for the mod,
+  each with its own key id. A client release can never be applied to the launcher
+  and the other way round.
+
+`channel` (string, required) — release channel. Each reader only accepts the
+channel it was built for (`stable`), which stops a correctly signed beta manifest
+from being served to stable users.
+
+`version` (string, required) — the component's version, semver. The launcher and
+the client move independently.
 
 `released_at` (string, required) — RFC 3339 timestamp, normalised to UTC when
 signed.
 
-`notes` (string, optional) — short release note, shown to the user at most as a
-tooltip. Keep it to one line.
+`notes` (string, optional) — one line, shown at most as a tooltip.
 
-`entrypoint` (string, required) — the executable inside the archive that the
-desktop shortcut and the "Launch" button point at. Must be a plain file name: no
-directory separators, no drive letter, and it must end in `.exe`. This is
-validated before extraction, so a manifest cannot name `..\..\evil.exe`.
+`entrypoint` (string, required for `launcher`, **must be absent** for `client`) —
+the executable inside the archive that the shortcut and the launcher point at.
+Must be a plain file name: no separators, no drive letter, and it must end in
+`.exe`, so a manifest cannot name `..\..\evil.exe`. A client package is a mod jar
+and has nothing to execute.
 
 `required_installer` (string, optional) — minimum installer version that may
-install this release. If the running installer is older, it stops with "this
-release needs a newer installer" instead of installing something it may not
-understand.
+install this launcher release.
 
 `package.url` (string, required) — absolute `https://` URL of the archive. No
 credentials in the URL. Plain `http` is rejected by the manifest validator *and*
 by the downloader.
+
 
 `package.size` (integer, required) — exact byte length of the archive. Used to
 detect a truncated download and to show a real total before the server has spoken.
