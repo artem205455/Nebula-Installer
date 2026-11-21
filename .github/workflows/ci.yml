@@ -134,19 +134,23 @@ jobs:
         shell: bash
         run: go mod tidy
 
-      # The launcher manifest URL is baked in at build time, so a shipped
-      # installer points at the public release host rather than a placeholder.
+      # The launcher manifest URL is baked in at build time. CI builds with the
+      # configured URL when the variable exists and falls back to the built-in
+      # default otherwise, so an ordinary build stays verifiable; a *release*
+      # build refuses to run without it (see release.yml).
       - name: Build
         shell: bash
         env:
           LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
         run: |
           set -euo pipefail
-          if [ -z "${LAUNCHER_MANIFEST_URL:-}" ]; then
-            echo "::error::LAUNCHER_MANIFEST_URL is not set: the installer would not know where to find the launcher"
-            exit 1
+          ldflags="-s -w"
+          if [ -n "${LAUNCHER_MANIFEST_URL:-}" ]; then
+            ldflags="$ldflags -X github.com/nebula-client/installer/internal/config.ManifestURL=${LAUNCHER_MANIFEST_URL}"
+            echo "manifest url: ${LAUNCHER_MANIFEST_URL}"
+          else
+            echo "::warning::LAUNCHER_MANIFEST_URL is not set; the built-in default URL is used"
           fi
-          ldflags="-s -w -X github.com/nebula-client/installer/internal/config.ManifestURL=${LAUNCHER_MANIFEST_URL}"
           wails build -clean -platform windows/amd64 -ldflags "$ldflags"
 
       - name: Checksum

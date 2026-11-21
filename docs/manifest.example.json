@@ -1,19 +1,20 @@
 {
-  "schema": 1,
+  "schema": 2,
+  "component": "launcher",
   "channel": "stable",
-  "version": "1.4.2",
+  "version": "1.0.0",
   "released_at": "2025-03-01T12:00:00Z",
-  "notes": "Nebula HUD: fixed blur on Intel GPUs",
+  "notes": "Nebula Launcher: first stable release",
   "entrypoint": "Nebula.exe",
   "required_installer": "1.0.0",
   "package": {
-    "url": "https://github.com/nebula-client/releases/releases/download/v1.4.2/nebula-client-1.4.2.zip",
-    "size": 268435456,
-    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "url": "https://github.com/nebula-client/releases/releases/download/launcher-stable/nebula-launcher-1.0.0.zip",
+    "size": 9449984,
+    "sha256": "9f2c0000000000000000000000000000000000000000000000000000000000ff",
     "format": "zip",
     "compression": "deflate",
     "encrypted": false
   },
-  "signature": "REPLACE_WITH_THE_BASE64_ED25519_SIGNATURE_PRODUCED_BY_nebula-release",
-  "key_id": "nebula-release-1"
+  "signature": "base64 Ed25519 signature over the canonical payload",
+  "key_id": "launcher-release-1"
 }
