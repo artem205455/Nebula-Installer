@@ -75,20 +75,20 @@ This repository's copy of the pieces it produces is
 These are integration points, deliberately isolated:
 
 1. **Release host.** `internal/config/config.go` has `ManifestURL`, defaulting to
-   this repository's newest GitHub release. The workflows override it from the
-   `MANIFEST_URL` repository variable with `-ldflags`, so point that at your CDN or
-   at `https://github.com/<owner>/<repo>/releases/latest/download/manifest.json`.
-   Nothing else changes.
+   a placeholder host. The workflows override it from the `LAUNCHER_MANIFEST_URL`
+   repository variable with `-ldflags`, so point that at the launcher manifest in
+   your public releases repository
+   (`https://github.com/<owner>/<releases-repo>/releases/download/launcher-stable/launcher-manifest.json`).
+   Nothing else changes. A release build refuses to run without it.
 2. **Signing key.** `internal/keys/keys.go` ships an empty keyring on purpose.
-   Generate a key pair with `nebula-release keygen` and paste the public key in —
-   into this repository **and** into the launcher, which verifies the same
-   manifests. Until then neither installs nor updates anything, with a clear
-   message. This is the one requirement that cannot be worked around: a release
-   without a real key is not a release.
-3. **Source access token.** The release workflow builds the launcher and the
-   client from their own repositories, so it needs `NEBULA_SOURCE_TOKEN` — a PAT
-   with read access to those two private repositories. Without it the release job
-   stops and says so; it never substitutes a placeholder payload.
+   Generate the launcher key with `nebula-release keygen -key-id launcher-release-1`
+   and paste the public key in — here **and** in the launcher, which verifies the
+   same document. Until then the installer refuses to install anything, with a
+   clear message. A release without a real key is not a release.
+3. **Public releases repository.** `RELEASES_REPO` (variable) and
+   `RELEASES_TOKEN` (secret) are where the installer and the launcher manifests
+   are published. The three source repositories are private, so this must be a
+   public repository or a CDN.
 4. **Code signing certificate.** The EXE is unsigned, so Windows SmartScreen will
    warn on first run. Buy a certificate and sign `NebulaInstaller.exe` in the
    release workflow (see `docs/BUILD.md`).
@@ -112,21 +112,20 @@ These are integration points, deliberately isolated:
 │   ├── config/                  Constants and build-time overridable defaults
 │   ├── cryptogcm/               AES-256-GCM container (chunked, streaming)
 │   ├── download/                HTTPS download, retries, progress
-│   ├── filemanifest/            nebula-files.json over an assembled payload
 │   ├── installer/               Orchestration, install record, error codes
 │   ├── keys/                    Embedded Ed25519 public keyring
 │   ├── logx/                    Rotated log file
 │   ├── manifest/                Manifest model, validation, canonical payload
 │   ├── pack/                    Reproducible release archive
 │   ├── paths/                   Folders, path normalisation, temp sweeping
-│   ├── shell/                   Open folder / launch client
+│   ├── shell/                   Open folder / launch the launcher
 │   ├── shortcut/                Desktop .lnk via WScript.Shell
 │   ├── signing/                 Ed25519 key parsing and signing
 │   ├── verify/                  SHA-256 and Ed25519 verification
 │   └── version/                 Semver parsing and comparison
-├── cmd/nebula-release/          keygen / filemanifest / pack / manifest / build / verify
+├── cmd/nebula-release/          keygen / pack / manifest / build / verify
 ├── docs/                        Build, release, signing, manifest docs
-├── payload/                     Input for the release archive
+├── payload/                     Input for the launcher archive
 └── .github/workflows/           CI and release pipelines
 ```
 
@@ -154,26 +153,31 @@ Details, including how to produce a signed release build, are in
 
 ## Release
 
-```bash
-# one-time
-go run ./cmd/nebula-release keygen -out keys -key-id nebula-release-1
-# paste the printed public key into internal/keys/keys.go (and into the launcher), then
+This repository publishes the installer, and nothing else:
 
-# every release: assemble the payload first, checksums second
-go run ./cmd/nebula-release filemanifest -src payload -client 1.0.0 \
-  -require "Nebula.exe,mods/NebulaClient-1.0.0.jar"
-go run ./cmd/nebula-release build \
-  -src payload -out dist -version 1.0.0 -channel stable \
-  -base-url https://example.invalid/releases/download/v1.0.0 \
-  -key-env NEBULA_SIGNING_KEY
+```bash
+git tag v1.0.0 && git push origin v1.0.0
 ```
 
-That produces `dist/nebula-client-1.0.0.zip` and a signed `dist/manifest.json`.
-Serve the zip and the manifest; the installer does the rest. `filemanifest` runs
-**after** the launcher's and the client's files are in `payload/`, because it
-describes the installed tree and would otherwise leave the launcher out. See
-[docs/RELEASE.md](docs/RELEASE.md) for the GitHub Actions setup and
-[docs/MANIFEST.md](docs/MANIFEST.md) for both manifest formats.
+The workflow builds `NebulaInstaller.exe` with the launcher manifest URL baked in
+from `LAUNCHER_MANIFEST_URL` and publishes it, with its `.sha256`, to
+`RELEASES_REPO` under the stable tag `installer-stable`. It refuses to run when
+that URL, the repository or the token is missing.
+
+The launcher and the client are released by their own workflows in their own
+repositories (tags `launcher-v*` and `client-v*`), so each component ships without
+waiting for the others. `cmd/nebula-release` is still the tool they use to sign
+their manifests, which is why one implementation of the format exists; see
+[docs/RELEASE.md](docs/RELEASE.md) and [docs/MANIFEST.md](docs/MANIFEST.md).
+
+To sign a release by hand:
+
+```bash
+go run ./cmd/nebula-release build \
+  -src payload -out dist -component launcher -version 1.0.0 \
+  -entrypoint Nebula.exe -base-url https://…/launcher-stable \
+  -key-env LAUNCHER_SIGNING_KEY -key-id launcher-release-1
+```
 
 
 ## Security model
