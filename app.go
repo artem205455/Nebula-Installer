@@ -151,6 +151,27 @@ func (a *App) SetTargetDir(dir string) (State, error) {
 	return a.state, nil
 }
 
+// CheckTarget validates an install folder before anything is downloaded: the
+// path is resolved, the folder is created when missing, write access is proven
+// with a probe file, and an existing installation is reported so the UI can say
+// "updating" rather than "installing".
+func (a *App) CheckTarget(dir string) (*installer.TargetReport, error) {
+	report, err := installer.CheckTarget(dir)
+	if err != nil {
+		a.logger.Printf("target check failed: %v", err)
+		return nil, err
+	}
+
+	a.mu.Lock()
+	a.state.TargetDir = report.Path
+	a.mu.Unlock()
+	a.refreshInstalled()
+
+	a.logger.Printf("target ok: %s existed=%t writable=%t installed=%t",
+		report.Path, report.Existed, report.Writable, report.Installed != nil)
+	return report, nil
+}
+
 // PickDirectory opens the native folder picker.
 func (a *App) PickDirectory() (string, error) {
 	a.mu.Lock()

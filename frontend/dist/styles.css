@@ -1,17 +1,18 @@
-/* Nebula Installer frontend.
-   One dark surface, violet accents, no cards: the window is the interface. */
+/* Nebula Installer.
+   Three screens, one dark surface, a blue accent taken from the logo mark.
+   Nothing decorative: the window is the interface. */
 
 :root {
-  --bg: #0b0b10;
+  --bg: #0a0b0f;
   --surface: rgba(255, 255, 255, 0.045);
-  --surface-hover: rgba(255, 255, 255, 0.085);
+  --surface-hover: rgba(255, 255, 255, 0.09);
   --line: rgba(255, 255, 255, 0.07);
-  --text: #edeaf6;
-  --dim: #8f88a8;
-  --accent: #8b5cf6;
-  --accent-strong: #6d28d9;
-  --accent-soft: #a78bfa;
-  --danger: #f87171;
+  --text: #edeff5;
+  --dim: #878da2;
+  --accent: #2f7bff;
+  --accent-strong: #1b5fd9;
+  --accent-soft: #6ba6ff;
+  --danger: #ff8f8f;
   --radius: 12px;
 }
 
@@ -36,8 +37,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* The window is frameless; Wails gives it the dark background above, and the
-   radius keeps it looking like an app window rather than a web page. */
+/* The window is frameless; the radius keeps it looking like an app window. */
 .app {
   display: flex;
   flex-direction: column;
@@ -54,28 +54,49 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 44px;
-  padding: 0 8px 0 16px;
+  height: 46px;
+  padding: 0 8px 0 14px;
   flex: 0 0 auto;
 }
 
-.drag-region {
+.brand {
   --wails-draggable: drag;
   display: flex;
   align-items: center;
   gap: 9px;
   height: 100%;
   padding-right: 24px;
+  transition: opacity 160ms ease;
 }
 
-.mark {
-  width: 18px;
-  height: 18px;
+/* On the installation screen the logo moves to the centre of the window, so the
+   small one steps aside without changing the titlebar height or the drag area. */
+body[data-screen="install"] .brand {
+  opacity: 0;
+}
+
+.logo {
   display: block;
+  object-fit: contain;
+  object-position: center;
 }
 
-.mark-text {
-  font-size: 12.5px;
+.logo-sm {
+  height: 18px;
+  width: auto;
+  max-width: 64px;
+}
+
+.logo-lg {
+  height: 104px;
+  width: auto;
+  max-width: 70%;
+  margin: 0 auto;
+  filter: drop-shadow(0 12px 30px rgba(47, 123, 255, 0.28));
+}
+
+.brand-name {
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -116,8 +137,8 @@ body {
 }
 
 .win-btn:last-child:hover {
-  background: rgba(248, 113, 113, 0.16);
-  color: #fecaca;
+  background: rgba(255, 143, 143, 0.16);
+  color: #ffd7d7;
 }
 
 /* ---------- screens ---------- */
@@ -132,8 +153,13 @@ body {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
-  padding: 4px 26px 20px;
+  min-height: 0;
+  padding: 6px 24px 18px;
   animation: fade 180ms ease both;
+}
+
+.screen.install {
+  padding: 6px 40px 18px;
 }
 
 .screen[hidden] {
@@ -143,7 +169,7 @@ body {
 @keyframes fade {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(5px);
   }
   to {
     opacity: 1;
@@ -155,80 +181,17 @@ body {
   flex: 1 1 auto;
 }
 
-/* ---------- type ---------- */
+/* ---------- form ---------- */
 
-h1 {
-  margin: 14px 0 4px;
-  font-size: 21px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-h2 {
-  margin: 16px 0 6px;
-  font-size: 17px;
-  font-weight: 600;
-  text-align: center;
-}
-
-.sub {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--dim);
-}
-
-.sub.center {
-  text-align: center;
-  max-width: 320px;
-  margin: 0 auto;
-}
-
-.dim {
-  color: var(--dim);
-  font-size: 11.5px;
-}
-
-.detail {
-  margin: 10px 0 0;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--dim);
-  word-break: break-word;
-}
-
-.detail.center {
-  text-align: center;
-  max-height: 54px;
-  overflow: hidden;
-}
-
-/* ---------- setup ---------- */
-
-.hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding-top: 10px;
-}
-
-.logo {
-  width: 78px;
-  height: 78px;
-  display: block;
-  filter: drop-shadow(0 10px 26px rgba(109, 40, 217, 0.45));
-}
-
-.form {
-  margin-top: 26px;
-  display: flex;
-  flex-direction: column;
+.field {
+  margin-top: 6px;
 }
 
 .label {
-  font-size: 11.5px;
+  display: block;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
   color: var(--dim);
   margin-bottom: 8px;
@@ -242,8 +205,8 @@ h2 {
 .path {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--text);
@@ -255,28 +218,33 @@ h2 {
 
 .path:focus {
   outline: none;
-  border-color: rgba(139, 92, 246, 0.65);
-  background: rgba(139, 92, 246, 0.08);
+  border-color: rgba(47, 123, 255, 0.7);
+  background: rgba(47, 123, 255, 0.08);
+}
+
+.path.invalid {
+  border-color: rgba(255, 143, 143, 0.65);
 }
 
 .hint {
-  margin: 8px 0 0;
-  min-height: 16px;
+  margin: 7px 0 0;
+  min-height: 15px;
   font-size: 11.5px;
   color: var(--dim);
+  word-break: break-word;
 }
 
 .hint.warn {
-  color: #fca5a5;
+  color: var(--danger);
 }
 
 .check {
   display: flex;
   align-items: center;
   gap: 9px;
-  margin: 14px 0 16px;
-  font-size: 12.5px;
-  color: var(--dim);
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--text);
   cursor: pointer;
 }
 
@@ -284,8 +252,9 @@ h2 {
   appearance: none;
   width: 15px;
   height: 15px;
-  border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  margin: 0;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
   background: var(--surface);
   display: grid;
   place-items: center;
@@ -307,22 +276,21 @@ h2 {
   transform: rotate(-45deg) translateY(-1px);
 }
 
-.foot {
+/* ---------- action row ---------- */
+
+.actions {
   display: flex;
+  justify-content: flex-end;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: auto;
+  gap: 8px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
 
-/* ---------- buttons ---------- */
-
 .btn {
   border: 0;
-  border-radius: 10px;
-  padding: 11px 16px;
+  border-radius: 9px;
+  padding: 10px 18px;
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -338,11 +306,11 @@ h2 {
 .btn.primary {
   background: linear-gradient(180deg, var(--accent), var(--accent-strong));
   color: #fff;
-  box-shadow: 0 8px 22px rgba(109, 40, 217, 0.35);
+  box-shadow: 0 8px 22px rgba(27, 95, 217, 0.35);
 }
 
 .btn.primary:hover {
-  background: linear-gradient(180deg, #9b74ff, #7c3aed);
+  background: linear-gradient(180deg, #4b8dff, #2068e8);
 }
 
 .btn.ghost {
@@ -351,10 +319,6 @@ h2 {
 
 .btn.ghost:hover {
   background: var(--surface-hover);
-}
-
-.btn.wide {
-  width: 100%;
 }
 
 .btn.compact {
@@ -369,18 +333,9 @@ h2 {
   box-shadow: none;
 }
 
-.row {
-  display: flex;
-  gap: 8px;
-  margin-top: 9px;
-}
-
-.row .btn {
-  flex: 1 1 0;
-}
-
 .link {
-  margin: 14px auto 0;
+  display: block;
+  margin: 0 auto;
   padding: 6px 10px;
   border: 0;
   background: transparent;
@@ -388,38 +343,35 @@ h2 {
   font-family: inherit;
   font-size: 12px;
   cursor: pointer;
+  transition: color 140ms ease;
 }
 
 .link:hover {
   color: var(--text);
 }
 
+.link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* ---------- progress ---------- */
 
-.progress-head {
-  padding-top: 26px;
-}
-
-.percent {
-  font-size: 40px;
-  font-weight: 300;
-  letter-spacing: -0.02em;
-  line-height: 1.05;
-  font-variant-numeric: tabular-nums;
-}
-
-.stage-label {
-  margin: 8px 0 18px;
-  font-size: 12.5px;
-  color: var(--dim);
-  min-height: 18px;
+.progress {
+  width: 100%;
+  margin-top: 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
 }
 
 .bar {
   position: relative;
+  width: 100%;
   height: 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.07);
   overflow: hidden;
 }
 
@@ -428,17 +380,17 @@ h2 {
   height: 100%;
   width: 0;
   border-radius: 999px;
-  background: linear-gradient(90deg, #6d28d9, var(--accent), var(--accent-soft));
-  box-shadow: 0 0 14px rgba(139, 92, 246, 0.6);
-  transition: width 260ms cubic-bezier(0.22, 0.61, 0.36, 1);
+  background: linear-gradient(90deg, var(--accent-strong), var(--accent), var(--accent-soft));
+  box-shadow: 0 0 14px rgba(47, 123, 255, 0.55);
+  transition: width 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 .bar-fill::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
-  animation: sweep 1.7s linear infinite;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  animation: sweep 1.8s linear infinite;
 }
 
 @keyframes sweep {
@@ -450,49 +402,52 @@ h2 {
   }
 }
 
-.metrics {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 12px;
-  font-size: 11.5px;
-  color: var(--dim);
+.percent {
+  font-size: 20px;
+  font-weight: 300;
+  letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
-  min-height: 16px;
+  color: var(--text);
 }
 
-/* ---------- results ---------- */
+/* ---------- completion and failure ---------- */
 
-.result-icon {
-  display: grid;
-  place-items: center;
+.done-mark svg {
+  width: 56px;
+  height: 56px;
+  display: block;
   margin: 0 auto;
-  width: 62px;
-  height: 62px;
-  border-radius: 50%;
-  font-size: 24px;
-  font-weight: 500;
-}
-
-.result-icon.ok svg {
-  width: 62px;
-  height: 62px;
   fill: none;
   stroke: var(--accent-soft);
-  stroke-width: 2.4;
+  stroke-width: 2.6;
   stroke-linecap: round;
   stroke-linejoin: round;
+  filter: drop-shadow(0 0 16px rgba(47, 123, 255, 0.45));
 }
 
-.result-icon.ok circle {
-  fill: rgba(139, 92, 246, 0.12);
-  stroke: rgba(167, 139, 250, 0.55);
+.done-text {
+  margin: 14px 0 0;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
 }
 
-.result-icon.fail {
-  color: #fecaca;
-  background: rgba(248, 113, 113, 0.12);
-  border: 1px solid rgba(248, 113, 113, 0.4);
+.error-text {
+  margin: 0;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.error-detail {
+  margin: 10px 0 0;
+  text-align: center;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--dim);
+  max-height: 66px;
+  overflow: hidden;
+  word-break: break-word;
 }
 
 ::-webkit-scrollbar {

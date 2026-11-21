@@ -1,132 +1,91 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    <title>Nebula Client</title>
+    <title>Nebula</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
-  <body>
+  <body data-screen="welcome">
     <div class="app">
       <header class="titlebar">
-        <div class="drag-region">
-          <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
-            <circle cx="16" cy="16" r="15" fill="url(#markGrad)" />
-            <path d="M9 22c2.4-5 8-8.4 13-10" stroke="#EDE9FE" stroke-width="1.8" stroke-linecap="round" fill="none" opacity="0.85" />
-            <circle cx="21.5" cy="11.5" r="1.7" fill="#F5F3FF" />
-            <defs>
-              <linearGradient id="markGrad" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stop-color="#8B5CF6" />
-                <stop offset="1" stop-color="#4C1D95" />
-              </linearGradient>
-            </defs>
-          </svg>
-          <span class="mark-text">Nebula</span>
+        <div class="brand">
+          <img class="logo logo-sm" src="logo.png" alt="Nebula" draggable="false" />
+          <span class="brand-name">Nebula</span>
         </div>
         <div class="window-buttons">
-          <button id="btn-min" class="win-btn" type="button" aria-label="Minimise">
+          <button id="btn-min" class="win-btn" type="button" aria-label="Свернуть">
             <svg viewBox="0 0 10 10"><path d="M2 5h6" /></svg>
           </button>
-          <button id="btn-close" class="win-btn" type="button" aria-label="Close">
+          <button id="btn-close" class="win-btn" type="button" aria-label="Закрыть">
             <svg viewBox="0 0 10 10"><path d="M2.5 2.5l5 5M7.5 2.5l-5 5" /></svg>
           </button>
         </div>
       </header>
 
       <main class="stage">
-        <section class="screen" data-screen="setup">
-          <div class="hero">
-            <svg class="logo" viewBox="0 0 96 96" aria-hidden="true">
-              <circle cx="48" cy="48" r="46" fill="url(#logoGrad)" />
-              <circle cx="48" cy="48" r="46" fill="url(#logoGlow)" />
-              <path d="M29 67c6-14 23-24 38-30" stroke="#EDE9FE" stroke-width="3" stroke-linecap="round" fill="none" opacity="0.9" />
-              <path d="M33 44c7 2 13 7 16 14" stroke="#C4B5FD" stroke-width="2" stroke-linecap="round" fill="none" opacity="0.55" />
-              <circle cx="67" cy="36" r="3.6" fill="#F5F3FF" />
-              <circle cx="36" cy="58" r="2.2" fill="#C4B5FD" />
-              <defs>
-                <linearGradient id="logoGrad" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0" stop-color="#8B5CF6" />
-                  <stop offset="0.55" stop-color="#6D28D9" />
-                  <stop offset="1" stop-color="#3B0764" />
-                </linearGradient>
-                <radialGradient id="logoGlow" cx="0.34" cy="0.28" r="0.85">
-                  <stop offset="0" stop-color="#EDE9FE" stop-opacity="0.55" />
-                  <stop offset="1" stop-color="#7C3AED" stop-opacity="0" />
-                </radialGradient>
-              </defs>
-            </svg>
-            <h1>Nebula Client</h1>
-            <p class="sub" data-i18n="subtitle">Minecraft Java Edition 1.8.9 · Forge</p>
-          </div>
-
-          <div class="form">
-            <label class="label" for="path" data-i18n="installFolder">Install folder</label>
-            <div class="path-row">
-              <input id="path" class="path" type="text" spellcheck="false" autocomplete="off" />
-              <button id="btn-browse" class="btn ghost compact" type="button" data-i18n="browse">Browse</button>
-            </div>
-            <p class="hint" id="hint"></p>
-            <label class="check">
-              <input id="shortcut" type="checkbox" checked />
-              <span data-i18n="shortcut">Create a desktop shortcut</span>
-            </label>
-            <button id="btn-install" class="btn primary wide" type="button" data-i18n="install">Install</button>
-          </div>
-
-          <footer class="foot">
-            <span class="dim" id="latest"></span>
-            <span class="dim" id="version"></span>
+        <section class="screen" data-screen="welcome">
+          <div class="grow"></div>
+          <footer class="actions">
+            <button id="to-settings" class="btn primary" type="button" data-i18n="next">Далее</button>
           </footer>
         </section>
 
-        <section class="screen" data-screen="progress" hidden>
-          <div class="progress-head">
-            <div class="percent" id="percent">0%</div>
-            <div class="stage-label" id="stage-label"></div>
-            <div class="bar"><div class="bar-fill" id="bar-fill"></div></div>
-            <div class="metrics">
-              <span id="metric-bytes"></span>
-              <span id="metric-speed"></span>
-              <span id="metric-eta"></span>
+        <section class="screen" data-screen="settings" hidden>
+          <div class="field">
+            <label class="label" for="path" data-i18n="installPath">Путь установки</label>
+            <div class="path-row">
+              <input id="path" class="path" type="text" spellcheck="false" autocomplete="off" />
+              <button id="browse" class="btn ghost compact" type="button" data-i18n="browse">Обзор</button>
             </div>
-            <div class="detail" id="detail"></div>
+            <p class="hint" id="hint"></p>
           </div>
+
+          <label class="check">
+            <input id="shortcut" type="checkbox" checked />
+            <span data-i18n="createShortcut">Создать ярлык</span>
+          </label>
+
           <div class="grow"></div>
-          <button id="btn-cancel" class="btn ghost wide" type="button" data-i18n="cancel">Cancel</button>
+          <footer class="actions">
+            <button id="start" class="btn primary" type="button" data-i18n="startInstall">Начать установку</button>
+          </footer>
         </section>
 
-        <section class="screen" data-screen="done" hidden>
+        <section class="screen install" data-screen="install" hidden>
           <div class="grow"></div>
-          <div class="result-icon ok">
-            <svg viewBox="0 0 52 52" aria-hidden="true">
-              <circle cx="26" cy="26" r="24" />
-              <path d="M15 27l7.5 7.5L38 19" />
-            </svg>
+          <img class="logo logo-lg" src="logo.png" alt="Nebula" draggable="false" />
+          <div class="progress">
+            <div class="bar"><div class="bar-fill" id="bar"></div></div>
+            <div class="percent" id="percent">0%</div>
           </div>
-          <h2 data-i18n="doneTitle">Nebula Client is installed</h2>
-          <p class="sub center" id="done-sub"></p>
-          <button id="btn-launch" class="btn primary wide" type="button" data-i18n="launch">Launch Nebula</button>
-          <div class="row">
-            <button id="btn-folder" class="btn ghost" type="button" data-i18n="openFolder">Open folder</button>
-            <button id="btn-reinstall" class="btn ghost" type="button" data-i18n="reinstall">Install again</button>
-          </div>
-          <button id="btn-close-done" class="link" type="button" data-i18n="close">Close</button>
           <div class="grow"></div>
+          <button id="cancel" class="link" type="button" data-i18n="cancel">Отмена</button>
         </section>
 
-        <section class="screen" data-screen="error" hidden>
+        <section class="screen install" data-screen="done" hidden>
           <div class="grow"></div>
-          <div class="result-icon fail">!</div>
-          <h2 id="error-title" data-i18n="errorTitle">Installation failed</h2>
-          <p class="sub center" id="error-message"></p>
-          <p class="detail center" id="error-detail"></p>
-          <button id="btn-retry" class="btn primary wide" type="button" data-i18n="retry">Try again</button>
-          <div class="row">
-            <button id="btn-logs" class="btn ghost" type="button" data-i18n="openLogs">Open logs</button>
-            <button id="btn-close-error" class="btn ghost" type="button" data-i18n="close">Close</button>
+          <div class="done-mark">
+            <svg viewBox="0 0 52 52" aria-hidden="true"><path d="M14 27l8 8 16-18" /></svg>
           </div>
+          <p class="done-text" data-i18n="done">Готово</p>
           <div class="grow"></div>
+          <footer class="actions">
+            <button id="close-done" class="btn primary" type="button" data-i18n="close">Закрыть</button>
+          </footer>
+        </section>
+
+        <section class="screen install" data-screen="error" hidden>
+          <div class="grow"></div>
+          <p class="error-text" id="error-text"></p>
+          <p class="error-detail" id="error-detail"></p>
+          <div class="grow"></div>
+          <footer class="actions">
+            <button id="open-logs" class="btn ghost" type="button" data-i18n="logs">Логи</button>
+            <button id="retry" class="btn ghost" type="button" data-i18n="back">Назад</button>
+            <button id="close-error" class="btn primary" type="button" data-i18n="close">Закрыть</button>
+          </footer>
         </section>
       </main>
     </div>
