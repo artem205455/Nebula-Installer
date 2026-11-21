@@ -96,34 +96,37 @@ invalidate anything.
 ## Producing one
 
 ```bash
-# archive + manifest in one step
+# the launcher release: archive + manifest in one step
 go run ./cmd/nebula-release build \
-  -src payload -out dist -version 1.4.2 -channel stable \
-  -base-url https://example.invalid/releases/download/v1.4.2 \
-  -key-env NEBULA_SIGNING_KEY \
-  -notes "Nebula HUD: fixed blur on Intel GPUs" \
-  -min-installer 1.0.0
+  -src payload -out dist -component launcher -version 1.0.0 -channel stable \
+  -entrypoint Nebula.exe \
+  -base-url https://example.invalid/releases/download/launcher-stable \
+  -key-env LAUNCHER_SIGNING_KEY -key-id launcher-release-1 \
+  -notes "Nebula Launcher 1.0.0"
 
-# or sign an archive you already published
+# the client release: the client's own workflow signs an archive it built
 go run ./cmd/nebula-release manifest \
-  -version 1.4.2 -package dist/nebula-client-1.4.2.zip \
-  -url https://example.invalid/releases/download/v1.4.2/nebula-client-1.4.2.zip \
-  -key-env NEBULA_SIGNING_KEY -out dist/manifest.json
+  -component client -version 1.0.0 \
+  -package dist/nebula-client-1.0.0.zip \
+  -url https://example.invalid/releases/download/client-stable/nebula-client-1.0.0.zip \
+  -key-env CLIENT_SIGNING_KEY -key-id client-release-1 \
+  -out dist/client-manifest.json
 ```
 
-Both refuse to write a manifest that would not validate, and both print the
-`sha256` of the signed payload so it can be recorded in the release log.
+Both refuse to write a manifest that would not validate — including one whose
+component does not match the flags — and both print the `sha256` of the signed
+payload so it can be recorded in the release log.
 
 ## Encrypted packages (optional)
 
 ```bash
 export NEBULA_PACKAGE_KEY=$(openssl rand -base64 32)
-go run ./cmd/nebula-release manifest -version 1.4.2 \
-  -package dist/nebula-client-1.4.2.zip \
-  -url https://example.invalid/nebula-client-1.4.2.zip \
-  -key-env NEBULA_SIGNING_KEY \
+go run ./cmd/nebula-release manifest -component launcher -version 1.0.0 \
+  -package dist/nebula-launcher-1.0.0.zip \
+  -url https://example.invalid/nebula-launcher-1.0.0.zip \
+  -key-env LAUNCHER_SIGNING_KEY \
   -encrypted -package-key-id pkg-2025-03 \
-  -out dist/manifest.json
+  -out dist/launcher-manifest.json
 ```
 
 The container format is: magic `NBLA`, version byte, key id, random 8-byte nonce
@@ -132,9 +135,9 @@ AES-256-GCM using `nonce = prefix || counter` and the whole header as additional
 authenticated data. Streaming, so a 300 MB package never sits in memory.
 
 The installer resolves the key from `NEBULA_PACKAGE_KEY` or from a value embedded
-at build time. Be honest about the scope: the key has to reach the client, so this
-protects the package on a mirror and in transit, not from a user inspecting the
-installer. HTTPS remains the primary protection.
+at build time. Be honest about the scope: the key has to reach the installer, so
+this protects the package on a mirror and in transit, not from a user inspecting
+the binary. HTTPS remains the primary protection.
 
 ## Serving it
 
@@ -145,10 +148,11 @@ installer. HTTPS remains the primary protection.
   body (transcoding, transparent gzip) will break the digest and the installer
   will correctly refuse the download.
 
-## The payload checksum manifest
+## The client package's checksum manifest
 
-There is a second, unsigned document: `nebula-files.json`, which ships **inside**
-the installation and describes the files that were installed.
+There is a second, unsigned document, and it belongs to the **client package**:
+`nebula-files.json`, written by the client's own build next to the jar it
+describes. The installer neither writes nor reads it.
 
 ```json
 {
@@ -157,36 +161,31 @@ the installation and describes the files that were installed.
   "channel": "stable",
   "generatedAt": "2026-11-21T12:00:00Z",
   "files": [
-    { "path": "Nebula.exe", "size": 12000000, "sha256": "…64 hex…" },
-    { "path": "mods/NebulaClient-1.0.0.jar", "size": 184320, "sha256": "…64 hex…" },
-    { "path": "versions/1.8.9-forge/1.8.9-forge.json", "size": 4120, "sha256": "…64 hex…" }
+    { "path": "mods/NebulaClient-1.0.0.jar", "size": 184320, "sha256": "…64 hex…" }
   ]
 }
 ```
 
-It is written by `nebula-release filemanifest`:
-
-```bash
-go run ./cmd/nebula-release filemanifest \
-  -src payload -client 1.0.0 -channel stable \
-  -require "Nebula.exe,mods/NebulaClient-1.0.0.jar,versions/1.8.9-forge/1.8.9-forge.json"
-```
+It is produced by `gradle nebulaClientPackage` in `Nebula-Client` and checked there
+by `nebulaVerifyClientPackage`. The launcher verifies the package's SHA-256 against
+the signed client manifest, unpacks it into `<gamedir>/.nebula-client-staging`,
+verifies every entry against this document **before** moving anything, and keeps a
+copy at `<gamedir>/.nebula/client-files.json` so the installed jar can be re-checked
+without the network.
 
 Three things about it matter:
 
-1. **It is written last.** The payload has to be complete — launcher, client jar,
-  Forge profile — before the manifest exists, or it describes a tree that was
-  never installed. The release workflow enforces the order, and `-require` fails
-  the run when one of those paths is missing.
-2. **It is not part of the trust chain.** The installer has already verified the
-   signature over `manifest.json` and the SHA-256 of the package before anything is
-   written. `nebula-files.json` answers a different question — "are the files on
-   this disk still the files that were installed?" — which the launcher asks before
-   every start and the client asks at startup. Quarantine, a half-finished update
-   and a hand-edited installation are what make that worth asking.
+1. **It is written last.** The jar is copied into `build/client` first and hashed
+  after; a manifest written before the file it describes records the wrong digest,
+  which the launcher refuses.
+2. **It is not part of the trust chain.** The signature over the client manifest and
+   the SHA-256 of the archive are what authenticate the release. This document
+   answers a different question — "are the files on this disk still the files that
+   were installed?" — which is what quarantine, a half-finished update and a
+   hand-edited installation make worth asking.
 3. **Its own file is not listed.** The digest of a document cannot contain itself,
    so the writer skips its output path.
 
-Both readers resolve every path inside the installation folder and refuse an entry
-that escapes it, so the document cannot be used to make them read `..\..\file`.
+Both readers resolve every path inside the game directory and refuse an entry that
+escapes it, so the document cannot be used to make them read `..\..\file`.
 

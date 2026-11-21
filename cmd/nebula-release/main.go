@@ -140,16 +140,19 @@ func cmdKeygen(args []string) error {
 Wrote %s
 
 Next steps:
-  1. Store the private key as the repository secret NEBULA_SIGNING_KEY.
+  1. Store the private key as the repository secret that signs this component:
+       launcher-release-1 -> LAUNCHER_SIGNING_KEY  (Nebula-Launcher repository)
+       client-release-1   -> CLIENT_SIGNING_KEY    (Nebula-Client repository)
      The file already contains the base64 seed that the secret expects.
-  2. Embed the public key in internal/keys/keys.go:
+  2. Embed this public key in the readers of that component:
+       launcher-release-1 -> Nebula-Installer/internal/keys/keys.go and
+                             Nebula-Launcher/internal/keys/keys.go
+       client-release-1   -> Nebula-Launcher/internal/keys/keys.go
 
-         var Keyring = map[string]string{
-             %q: %q,
-         }
+         %q: %q,
 
   3. Keep a backup of the private key somewhere safe. Losing it means every
-     already published installer can no longer verify new releases.
+     installed copy of that component can no longer verify new releases.
 `, keyPath, pubPath, *id, signing.EncodePublicKey(pub))
 	return nil
 }
