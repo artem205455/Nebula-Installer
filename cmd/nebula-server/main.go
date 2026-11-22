@@ -1,12 +1,6 @@
-// Command nebula-server serves Nebula's release manifests and packages to the
-// installer and the launcher, streaming them from the private GitHub release
-// repositories with a token that never leaves this process.
-//
-// It stores nothing: each request resolves the release asset through the GitHub
-// API (cached for a minute) and then streams the bytes, forwarding Range so a
-// download can be resumed.
-//
-// Configuration is environment only — see server/README.md.
+// Command nebula-server serves the Nebula website and all private release
+// assets from one Go process. The website listens on WEB_LISTEN; the installer,
+// launcher and client distribution API share LISTEN.
 package main
 
 import (
@@ -23,16 +17,16 @@ import (
 	"time"
 
 	"github.com/nebula-client/installer/internal/releaseserve"
+	nebulaweb "github.com/nebula-client/installer/internal/web"
 )
 
-// version is the server's own version. It is reported by /healthz so a deploy
-// can be identified without opening the binary.
-var version = "1.0.0"
+var version = "1.1.0"
 
 func main() {
-	listen := flag.String("listen", "", "address to bind, overrides LISTEN")
+	listen := flag.String("listen", "", "distribution address, overrides LISTEN")
+	webListen := flag.String("web-listen", "", "website address, overrides WEB_LISTEN")
 	healthCheck := flag.String("healthcheck", "", "probe a running server's /healthz URL and exit")
-	printConfig := flag.Bool("print-config", false, "print the resolved configuration (never the token) and exit")
+	printConfig := flag.Bool("print-config", false, "print resolved configuration without secrets")
 	flag.Parse()
 
 	logger := newLogger()
@@ -44,110 +38,113 @@ func main() {
 	if strings.TrimSpace(*listen) != "" {
 		cfg.Listen = *listen
 	}
+	if strings.TrimSpace(*webListen) != "" {
+		*webListen = strings.TrimSpace(*webListen)
+	}
+	webAddr := envString("WEB_LISTEN", ":39082")
+	if strings.TrimSpace(*webListen) != "" {
+		webAddr = *webListen
+	}
 	if *printConfig {
-		fmt.Printf("listen=%s\npublicBaseURL=%s\nserveComponent=%s\ntoken=%s\nlauncher=%s@%s\nclient=%s@%s\nassetCacheTTL=%s\nstrictManifest=%t\n",
-			cfg.Listen, cfg.PublicBaseURL, serving(cfg.ServeComponent), described(cfg.Token),
-			cfg.Launcher.Repo, cfg.Launcher.Tag, cfg.Client.Repo, cfg.Client.Tag,
-			cfg.AssetCacheTTL, cfg.StrictManifestURL)
+		fmt.Printf("distributionListen=%s\nwebsiteListen=%s\npublicBaseURL=%s\nserveComponent=%s\ntoken=%s\ninstaller=%s@%s\nlauncher=%s@%s\nclient=%s@%s\n",
+			cfg.Listen, webAddr, cfg.PublicBaseURL, serving(cfg.ServeComponent), described(cfg.Token),
+			cfg.Installer.Repo, cfg.Installer.Tag, cfg.Launcher.Repo, cfg.Launcher.Tag,
+			cfg.Client.Repo, cfg.Client.Tag)
 		return
 	}
-	// A typo in SERVE_COMPONENT would leave a healthy-looking instance serving
-	// nothing at all, so it stops the process instead of only a request. The same
-	// goes for the asset names the routes compare against: one invisible
-	// character there and every request for that component answers 404.
 	if err := cfg.ValidateServeComponent(); err != nil {
-		logger.Error("cannot start", "err", err)
+		logger.Error("cannot start", "error", err)
 		os.Exit(2)
 	}
 	if err := cfg.ValidateNames(); err != nil {
-		logger.Error("cannot start", "err", err)
+		logger.Error("cannot start", "error", err)
 		os.Exit(2)
 	}
 	if cfg.Token == "" {
-		logger.Warn("GITHUB_TOKEN is not set: every release request will answer 503 until it is")
-	}
-	if cfg.PublicBaseURL == "" {
-		logger.Warn("PUBLIC_BASE_URL is not set: the server cannot tell you when a signed manifest points elsewhere")
+		logger.Warn("GITHUB_TOKEN is missing: private installer, launcher and client releases will return 503")
 	}
 
-	server := &http.Server{
-		Addr:              cfg.Listen,
-		Handler:           releaseserve.New(cfg, logger).Handler(),
-		ReadHeaderTimeout: 15 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		// No WriteTimeout: a package download is as long as the player's line
-		// takes. Idle connections are still bounded below.
-		WriteTimeout: 0,
-		IdleTimeout:  120 * time.Second,
+	distribution := &http.Server{
+		Addr: cfg.Listen, Handler: releaseserve.New(cfg, logger).Handler(),
+		ReadHeaderTimeout: 15 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 0, IdleTimeout: 120 * time.Second,
+	}
+	website := &http.Server{
+		Addr: webAddr, Handler: securityHeaders(nebulaweb.Handler()),
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 15 * time.Second,
+		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
 	}
 
-	shutdown := make(chan os.Signal, 1)
-	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
+	errs := make(chan error, 2)
+	start := func(name string, server *http.Server) {
+		go func() {
+			logger.Info("Nebula endpoint listening", "name", name, "addr", server.Addr, "version", version)
+			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errs <- fmt.Errorf("%s endpoint: %w", name, err)
+			}
+		}()
+	}
+	start("distribution", distribution)
+	start("website", website)
 
-	go func() {
-		logger.Info("nebula-server listening",
-			"addr", cfg.Listen, "version", version,
-			"serves", serving(cfg.ServeComponent),
-			"launcher", cfg.Launcher.Repo+"@"+cfg.Launcher.Tag,
-			"client", cfg.Client.Repo+"@"+cfg.Client.Tag,
-			"publicBaseURL", cfg.PublicBaseURL)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("server stopped", "err", err)
-			os.Exit(1)
-		}
-	}()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	select {
+	case sig := <-signals:
+		logger.Info("shutdown signal received", "signal", sig.String())
+	case err := <-errs:
+		logger.Error("endpoint stopped", "error", err)
+	}
 
-	<-shutdown
-	logger.Info("shutting down")
-	// A download in flight gets 20 seconds to finish; new connections stop at
-	// once.
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	if err := server.Shutdown(ctx); err != nil {
-		logger.Error("shutdown incomplete", "err", err)
-		_ = server.Close()
+	for _, server := range []*http.Server{website, distribution} {
+		if err := server.Shutdown(ctx); err != nil {
+			logger.Warn("graceful shutdown incomplete", "addr", server.Addr, "error", err)
+			_ = server.Close()
+		}
 	}
 }
 
-// newLogger writes text logs at INFO, or DEBUG when NEBULA_LOG=debug.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func envString(name, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+		return value
+	}
+	return fallback
+}
+
 func newLogger() *slog.Logger {
 	level := slog.LevelInfo
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("NEBULA_LOG")), "debug") {
 		level = slog.LevelDebug
 	}
-	handler := slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level})
-	return slog.New(handler)
+	return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 }
 
-// described renders a secret as "configured (N bytes)" or "missing".
 func described(secret string) string {
-	if strings.TrimSpace(secret) == "" {
-		return "missing"
-	}
+	if strings.TrimSpace(secret) == "" { return "missing" }
 	return fmt.Sprintf("configured (%d bytes)", len(secret))
 }
 
-// serving names what an instance answers for, in one word.
 func serving(component string) string {
-	if strings.TrimSpace(component) == "" {
-		return "launcher+client"
-	}
+	if strings.TrimSpace(component) == "" { return "installer+launcher+client" }
 	return strings.ToLower(strings.TrimSpace(component))
 }
 
-// probe asks a running server whether it is healthy, for container health checks
-// without curl in the image.
 func probe(url string, logger *slog.Logger) int {
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Get(url)
-	if err != nil {
-		logger.Error("healthcheck failed", "url", url, "err", err)
-		return 1
-	}
+	if err != nil { logger.Error("healthcheck failed", "url", url, "error", err); return 1 }
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		logger.Error("healthcheck failed", "url", url, "status", resp.StatusCode)
-		return 1
-	}
+	if resp.StatusCode != http.StatusOK { logger.Error("healthcheck failed", "url", url, "status", resp.StatusCode); return 1 }
 	return 0
 }
