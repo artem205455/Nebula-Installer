@@ -140,9 +140,8 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 				"; this server serves the installer, launcher and client", nil))
 		return
 	}
-	// One process per component is the deployed shape: the client's port must
-	// never answer for the launcher, or a wrong PUBLIC_BASE_URL in a launcher
-	// release would quietly install the wrong thing.
+	// SERVE_COMPONENT is normally empty, so one listener serves all three components.
+	// It can be restricted for isolated tests or deployments.
 	if !s.cfg.Serves(component.Name) {
 		s.writeError(w, r, newError(CodeNotServed, fmt.Sprintf(
 			"this instance serves the %s only; the %s has its own port",
