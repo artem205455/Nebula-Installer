@@ -621,8 +621,8 @@ func TestConfigFromEnvDefaults(t *testing.T) {
 	if _, ok := cfg.Component("launcher"); !ok {
 		t.Fatal("the launcher component must resolve")
 	}
-	if _, ok := cfg.Component("installer"); ok {
-		t.Fatal("the installer is not served by this server")
+	if component, ok := cfg.Component("installer"); !ok || component.Tag != "installer-stable" {
+		t.Fatal("the installer component must resolve to installer-stable")
 	}
 }
 
