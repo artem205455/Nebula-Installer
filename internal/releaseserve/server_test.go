@@ -16,7 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nebula-client/installer/internal/manifest"
+	// The helper below is named manifest(...), so the package it builds documents
+	// for is imported under a name of its own.
+	signedmanifest "github.com/nebula-client/installer/internal/manifest"
 	"github.com/nebula-client/installer/internal/signing"
 	"github.com/nebula-client/installer/internal/verify"
 )
@@ -1035,15 +1037,15 @@ func TestServedReleaseVerifies(t *testing.T) {
 	pkg := bytes.Repeat([]byte("launcher-package-"), 512)
 	sum := verify.SHA256Bytes(pkg)
 
-	doc := &manifest.Manifest{
-		Schema:     manifest.SupportedSchema,
-		Component:  manifest.ComponentLauncher,
+	doc := &signedmanifest.Manifest{
+		Schema:     signedmanifest.SupportedSchema,
+		Component:  signedmanifest.ComponentLauncher,
 		Channel:    "stable",
 		Version:    "1.0.0",
 		ReleasedAt: time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC),
 		Entrypoint: "Nebula.exe",
 		KeyID:      "launcher-release-1",
-		Package: manifest.Package{
+		Package: signedmanifest.Package{
 			URL:    "https://nebula.test/launcher/stable/nebula-launcher-1.0.0.zip",
 			Size:   int64(len(pkg)),
 			SHA256: sum,
@@ -1076,7 +1078,7 @@ func TestServedReleaseVerifies(t *testing.T) {
 	if !bytes.Equal(body, signed) {
 		t.Fatal("the manifest was not served byte for byte, so its signature would not verify")
 	}
-	served, err := manifest.Parse(body)
+	served, err := signedmanifest.Parse(body)
 	if err != nil {
 		t.Fatalf("the served manifest does not parse: %v", err)
 	}
