@@ -373,6 +373,11 @@ func (o *Options) applyDefaults() {
 	if strings.TrimSpace(o.ManifestURL) == "" {
 		o.ManifestURL = config.ManifestURL
 	}
+	// The URL is baked in from a repository variable, so it can carry a
+	// zero-width character that is invisible everywhere and would turn every
+	// request into a 404. Clean the characters that cannot be part of a URL and
+	// keep the rest exactly as given.
+	o.ManifestURL, _ = config.CleanURL(o.ManifestURL)
 	if strings.TrimSpace(o.ShortcutName) == "" {
 		o.ShortcutName = config.ShortcutName
 	}

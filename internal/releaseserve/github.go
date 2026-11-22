@@ -83,15 +83,22 @@ func NewGitHub(apiBase, token, version string) *GitHub {
 
 // Resolve finds one asset in a release tag. Every failure is an *Error with a
 // code the caller can map to a status.
-func (g *GitHub) Resolve(ctx context.Context, repo, tag, name string) (*Asset, error) {
+//
+// Names are compared through canonicalName: a published name can carry an
+// invisible character that the request cannot, and byte equality would then make
+// a release that looks correct on screen unreachable. The fixups that caused are
+// returned with both the asset and the error, so the caller can report exactly
+// which published name has to be renamed — matching tolerates the character, it
+// does not approve of it.
+func (g *GitHub) Resolve(ctx context.Context, repo, tag, name string) (*Asset, []NameFixup, error) {
 	if g.token == "" {
-		return nil, newError(CodeNotConfigured,
+		return nil, nil, newError(CodeNotConfigured,
 			"GITHUB_TOKEN is not set, so the private release repositories cannot be read", nil)
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/releases/tags/%s", g.api, strings.Trim(repo, "/"), url.PathEscape(tag))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, newError(CodeGitHubError, "cannot build the release request", err)
+		return nil, nil, newError(CodeGitHubError, "cannot build the release request", err)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", apiVersion)
@@ -100,54 +107,84 @@ func (g *GitHub) Resolve(ctx context.Context, repo, tag, name string) (*Asset, e
 
 	resp, err := g.apiHTTP.Do(req)
 	if err != nil {
-		return nil, newError(CodeGitHubUnreachable, "cannot reach the GitHub API", err)
+		return nil, nil, newError(CodeGitHubUnreachable, "cannot reach the GitHub API", err)
 	}
 	defer resp.Body.Close()
 
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound:
-		return nil, newError(CodeNotFound,
-			fmt.Sprintf("there is no release %q in %s yet", tag, repo), nil)
+		return nil, nil, newError(CodeNotFound,
+			fmt.Sprintf("there is no release %q in %s; the stable tag the server reads is %q",
+				tag, repo, tag), nil)
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, githubAuthError(resp, repo)
+		return nil, nil, githubAuthError(resp, repo)
 	default:
-		return nil, newError(CodeGitHubError,
+		return nil, nil, newError(CodeGitHubError,
 			fmt.Sprintf("GitHub answered HTTP %d for %s@%s", resp.StatusCode, repo, tag), nil)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponse+1))
 	if err != nil {
-		return nil, newError(CodeGitHubUnreachable, "the GitHub release answer was cut short", err)
+		return nil, nil, newError(CodeGitHubUnreachable, "the GitHub release answer was cut short", err)
 	}
 	if len(body) > maxAPIResponse {
-		return nil, newError(CodeGitHubError, "the GitHub release answer is larger than 4 MiB", nil)
+		return nil, nil, newError(CodeGitHubError, "the GitHub release answer is larger than 4 MiB", nil)
 	}
 	var rel release
 	if err := json.Unmarshal(body, &rel); err != nil {
-		return nil, newError(CodeGitHubError, "the GitHub release answer is not valid JSON", err)
+		return nil, nil, newError(CodeGitHubError, "the GitHub release answer is not valid JSON", err)
 	}
 	if rel.Draft {
-		return nil, newError(CodeNotFound,
-			fmt.Sprintf("release %q in %s is still a draft", tag, repo), nil)
+		return nil, nil, newError(CodeNotFound,
+			fmt.Sprintf("release %q in %s is still a draft, so it is not published yet", tag, repo), nil)
+	}
+	if strings.TrimSpace(rel.TagName) != "" && !strings.EqualFold(rel.TagName, tag) {
+		return nil, nil, newError(CodeNotFound, fmt.Sprintf(
+			"%s answers tag %q, but the server asked for %q", repo, rel.TagName, tag), nil)
 	}
 
 	names := make([]string, 0, len(rel.Assets))
+	fixups := make([]NameFixup, 0, 0)
 	for i := range rel.Assets {
 		asset := rel.Assets[i]
 		names = append(names, asset.Name)
-		if asset.Name != name {
+		cleaned, removed := canonicalName(asset.Name)
+		if len(removed) > 0 {
+			fixups = append(fixups, NameFixup{Published: asset.Name, Cleaned: cleaned, Removed: removed})
+		}
+		if cleaned != name {
 			continue
 		}
 		if strings.TrimSpace(asset.URL) == "" {
-			return nil, newError(CodeGitHubError,
-				fmt.Sprintf("asset %q has no API URL", name), nil)
+			return nil, fixups, newError(CodeGitHubError,
+				fmt.Sprintf("asset %s has no API URL", quoteName(asset.Name)), nil)
 		}
-		return &asset, nil
+		return &asset, fixups, nil
 	}
-	return nil, newError(CodeNotFound,
-		fmt.Sprintf("release %q in %s has no asset %q (it has: %s)",
-			tag, repo, name, strings.Join(names, ", ")), nil)
+	return nil, fixups, newError(CodeNotFound,
+		assetMissingDetail(tag, repo, name, names, fixups), nil)
+}
+
+// assetMissingDetail names what the release does have, escaped so an invisible
+// character becomes visible, and says which published names had to be cleaned.
+func assetMissingDetail(tag, repo, wanted string, names []string, fixups []NameFixup) string {
+	quoted := make([]string, 0, len(names))
+	for _, name := range names {
+		quoted = append(quoted, quoteName(name))
+	}
+	detail := fmt.Sprintf("release %q in %s has no asset %s (it publishes: %s)",
+		tag, repo, quoteName(wanted), strings.Join(quoted, ", "))
+	if len(fixups) > 0 {
+		parts := make([]string, 0, len(fixups))
+		for _, fixup := range fixups {
+			parts = append(parts, fmt.Sprintf("%s reads as %s after removing %s",
+				quoteName(fixup.Published), quoteName(fixup.Cleaned), describeRemoved(fixup.Removed)))
+		}
+		detail += "; published names were compared after removing invisible characters: " +
+			strings.Join(parts, ", ")
+	}
+	return detail
 }
 
 // Open starts an asset download. The asset API answers with a redirect to a

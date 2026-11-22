@@ -149,6 +149,34 @@ func (c Config) ValidateServeComponent() error {
 	}
 }
 
+// ValidateNames refuses a manifest asset name that is not exactly the one the
+// release workflows publish.
+//
+// This is the single place the expected names are written down: a stray character
+// in one of them — an invisible one included — would break every request for that
+// component, and it would look identical on screen. Checking it at startup turns
+// that into a refusal to run rather than a release nobody can download.
+func (c Config) ValidateNames() error {
+	for _, component := range []Component{c.Launcher, c.Client} {
+		name := component.ManifestName
+		if cleaned, removed := canonicalName(name); len(removed) > 0 || cleaned != name {
+			return newError(CodeNotConfigured, fmt.Sprintf(
+				"the %s manifest asset name %q contains characters that cannot be part of one (%s)",
+				component.Name, name, describeRemoved(removed)), nil)
+		}
+		if want := component.Name + "-manifest.json"; name != want {
+			return newError(CodeNotConfigured, fmt.Sprintf(
+				"the %s manifest asset name is %q; the release workflows publish %q",
+				component.Name, name, want), nil)
+		}
+		if !validAssetName(name) {
+			return newError(CodeNotConfigured,
+				"the "+component.Name+" manifest asset name is not a valid asset name", nil)
+		}
+	}
+	return nil
+}
+
 // Valid reports whether the configuration can serve anything at all.
 func (c Config) Valid() error {
 	if strings.TrimSpace(c.Token) == "" {
@@ -156,6 +184,9 @@ func (c Config) Valid() error {
 			"GITHUB_TOKEN is not set, so the private release repositories cannot be read", nil)
 	}
 	if err := c.ValidateServeComponent(); err != nil {
+		return err
+	}
+	if err := c.ValidateNames(); err != nil {
 		return err
 	}
 	for _, component := range []Component{c.Launcher, c.Client} {
