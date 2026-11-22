@@ -18,7 +18,7 @@ import (
 //	Nebula-Launcher  @ launcher-stable  : launcher-manifest.json, nebula-launcher-<v>.zip
 //	Nebula-Client    @ client-stable    : client-manifest.json, nebula-client-<v>.zip
 type Component struct {
-	// Name is the path segment: "launcher" or "client".
+	// Name is the path segment: "installer", "launcher" or "client".
 	Name string
 	// Repo is "owner/name" on GitHub.
 	Repo string
@@ -124,7 +124,7 @@ func (c Config) Serves(name string) bool {
 	return strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(c.ServeComponent))
 }
 
-// components returns the components this instance answers for, launcher first.
+// components returns the components this instance answers for.
 func (c Config) components() []Component {
 	out := make([]Component, 0, 3)
 	for _, component := range []Component{c.Installer, c.Launcher, c.Client} {
@@ -153,7 +153,7 @@ func (c Config) ValidateServeComponent() error {
 		return nil
 	default:
 		return newError(CodeNotConfigured, fmt.Sprintf(
-			"SERVE_COMPONENT must be empty, %q or %q, got %q",
+			"SERVE_COMPONENT must be empty, %q, %q or %q, got %q",
 			c.Installer.Name, c.Launcher.Name, c.Client.Name, c.ServeComponent), nil)
 	}
 }
