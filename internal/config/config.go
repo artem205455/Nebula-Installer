@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -85,6 +86,43 @@ func UserAgent() string {
 	return fmt.Sprintf("%s-Installer/%s (%s)", ProductShortName, InstallerVersion, Channel)
 }
 
+// CleanURL removes the characters that cannot be part of a URL — whitespace and
+// the invisible formatting ones — and returns them as "U+2060" style codepoints.
+//
+// The manifest URL reaches a release build through a repository variable and
+// -ldflags. A zero-width character pasted along with it is invisible everywhere
+// it is displayed, and it turns every request into a 404 for a file published
+// under exactly the name it appears to be. Only these characters are removed;
+// nothing else in the URL is touched, so a genuinely different URL stays
+// different.
+func CleanURL(raw string) (string, []string) {
+	var b strings.Builder
+	b.Grow(len(raw))
+	var removed []string
+	for _, r := range raw {
+		if unicode.IsSpace(r) || invisibleRune(r) {
+			removed = append(removed, fmt.Sprintf("U+%04X", r))
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String(), removed
+}
+
+// invisibleRune reports whether r is a zero-width or formatting character that
+// cannot be part of a URL or an asset name: word joiner, zero width space and
+// joiners, the bidi marks and embeddings, the invisible operators, a BOM, the
+// soft hyphen, and control characters.
+func invisibleRune(r rune) bool {
+	switch r {
+	case '\u00AD', '\u180E', '\u200B', '\u200C', '\u200D', '\u200E', '\u200F',
+		'\u202A', '\u202B', '\u202C', '\u202D', '\u202E',
+		'\u2060', '\u2061', '\u2062', '\u2063', '\u2064', '\uFEFF':
+		return true
+	}
+	return r < 0x20 || r == 0x7F
+}
+
 // PlainHTTPHosts lists the "host:port" values for which a plain http release URL
 // is accepted.
 //
@@ -94,7 +132,8 @@ func UserAgent() string {
 // else. A signed manifest that points at another http host is refused even
 // though its signature is valid — that is the point of deriving the list here.
 func PlainHTTPHosts() []string {
-	u, err := url.Parse(strings.TrimSpace(ManifestURL))
+	cleaned, _ := CleanURL(ManifestURL)
+	u, err := url.Parse(strings.TrimSpace(cleaned))
 	if err != nil || !strings.EqualFold(u.Scheme, "http") {
 		return nil
 	}

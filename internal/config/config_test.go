@@ -23,3 +23,35 @@ func TestPlainHTTPHostsFollowsTheBuildURL(t *testing.T) {
 		t.Fatalf("a URL without a host must allow nothing, got %v", got)
 	}
 }
+
+// TestCleanURLRemovesOnlyWhatCannotBeInAURL pins the one cleaning the installer
+// performs on its manifest URL: a zero-width character pasted into the repository
+// variable with it must not survive into every request, and nothing else may be
+// touched.
+func TestCleanURLRemovesOnlyWhatCannotBeInAURL(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		removed int
+	}{
+		{"http://151.115.98.31:39081/launcher/stable/launcher-manifest.json",
+			"http://151.115.98.31:39081/launcher/stable/launcher-manifest.json", 0},
+		{"http://151.115.98.31:39081/launcher/stable/launcher-manifest.json\u2060",
+			"http://151.115.98.31:39081/launcher/stable/launcher-manifest.json", 1},
+		{"  https://example.test/a\u200B.json \n", "https://example.test/a.json", 3},
+		{"https://example.test/\uFEFFa.json", "https://example.test/a.json", 1},
+	}
+	for _, tc := range cases {
+		got, removed := CleanURL(tc.in)
+		if got != tc.want || len(removed) != tc.removed {
+			t.Fatalf("CleanURL(%q) = %q / %v, want %q with %d removed",
+				tc.in, got, removed, tc.want, tc.removed)
+		}
+	}
+
+	// A URL that is merely unusual keeps every printable character.
+	const odd = "https://example.test/a%20b?q=1#frag"
+	if got, removed := CleanURL(odd); got != odd || removed != nil {
+		t.Fatalf("CleanURL(%q) = %q / %v, want it untouched", odd, got, removed)
+	}
+}

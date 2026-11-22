@@ -52,8 +52,14 @@ func main() {
 		return
 	}
 	// A typo in SERVE_COMPONENT would leave a healthy-looking instance serving
-	// nothing at all, so it stops the process instead of only a request.
+	// nothing at all, so it stops the process instead of only a request. The same
+	// goes for the asset names the routes compare against: one invisible
+	// character there and every request for that component answers 404.
 	if err := cfg.ValidateServeComponent(); err != nil {
+		logger.Error("cannot start", "err", err)
+		os.Exit(2)
+	}
+	if err := cfg.ValidateNames(); err != nil {
 		logger.Error("cannot start", "err", err)
 		os.Exit(2)
 	}

@@ -146,6 +146,43 @@ Within `ASSET_CACHE_TTL` (a minute by default) the server serves the new release
 * **installer** — the executable and its `.sha256`. It has no manifest: it does
   not update itself.
 
+### Asset names must be exact
+
+The server finds an asset by its name, and the names it serves are fixed:
+
+```
+launcher: launcher-manifest.json   nebula-launcher-<version>.zip
+client:   client-manifest.json     nebula-client-<version>.zip
+```
+
+`gh release create/upload` uses the file's base name, and `nebula-release` writes
+those names itself, so a CI release is correct by construction. Two things can
+still put an invisible character into a name: renaming or uploading an asset by
+hand in the GitHub UI, and pasting the URL into a repository variable
+(`LAUNCHER_MANIFEST_URL`, `CLIENT_MANIFEST_URL`, `PUBLIC_BASE_URL`) with a
+zero-width character attached.
+
+The server removes exactly those characters (word joiner, zero width space and
+joiners, BOM, bidi marks, soft hyphen, whitespace) from an asset name — on both
+sides — before comparing, and logs the codepoint it removed:
+
+```
+level=WARN msg="release asset name contains characters that cannot be part of it"
+  published="launcher-manifest.json\u2060" cleaned="launcher-manifest.json" removed=U+2060
+```
+
+The asset is served, so nothing breaks for a player, but the published name should
+be renamed. The installer and the launcher clean the same characters out of their
+configured manifest URL, so a variable pasted with one still works. A 404 escapes
+every published name and names the removed codepoints, which is how such a
+character becomes visible in the first place.
+
+Check a variable without a character being able to hide in it:
+
+```bash
+printf '%s' "$LAUNCHER_MANIFEST_URL" | od -c | tail -3
+```
+
 ## 6. Verify a release by hand
 
 ```bash

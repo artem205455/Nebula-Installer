@@ -47,6 +47,30 @@ Only those names are served: a request for anything else is answered with 404
 without asking GitHub, so the proxy cannot be used to read arbitrary assets from
 the private repositories.
 
+### Asset names
+
+An asset is addressed by its name, so the comparison against the release is exact —
+with one narrow exception. Before comparing, the characters that cannot be part of
+an asset name are removed on **both** sides: whitespace, and the invisible
+formatting characters (U+2060 word joiner, U+200B zero width space, U+FEFF BOM, the
+zero width joiners, the bidi marks, the soft hyphen). Nothing else is ever removed,
+so two genuinely different names still compare as different.
+
+When a published name had to be cleaned, the asset is still served and the server
+says so:
+
+```
+level=WARN msg="release asset name contains characters that cannot be part of it"
+  component=launcher published="launcher-manifest.json\u2060"
+  cleaned="launcher-manifest.json" removed=U+2060
+```
+
+Renaming the asset in the release is the fix; the warning is how you find out. A
+404 escapes every published name and names the codepoints that were removed, so an
+invisible character shows up in the error body instead of making a correct name
+look missing. The two manifest names the routes compare against are checked at
+startup: a damaged literal stops the process instead of answering 404 forever.
+
 `HEAD` answers with the size, `Accept-Ranges: bytes` and `Content-Disposition`.
 `Range` is forwarded to GitHub, so a download resumes with a 206 and the same
 `Content-Range` GitHub sent. A resumed download reassembles into exactly the bytes

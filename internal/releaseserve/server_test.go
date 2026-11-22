@@ -2,6 +2,7 @@ package releaseserve
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,9 +11,14 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nebula-client/installer/internal/manifest"
+	"github.com/nebula-client/installer/internal/signing"
+	"github.com/nebula-client/installer/internal/verify"
 )
 
 // fakeRelease is one release the fake GitHub API serves.
@@ -29,6 +35,24 @@ type fakeGitHub struct {
 	rateLimit  bool
 	releaseHit int32
 	assetHit   int32
+
+	mu       sync.Mutex
+	lastSeen string
+}
+
+// record remembers the last release the server asked about, so a test can prove
+// which stable tag was used.
+func (f *fakeGitHub) record(key string) {
+	f.mu.Lock()
+	f.lastSeen = key
+	f.mu.Unlock()
+}
+
+// lastRelease is the key of the last release request, "owner/repo@tag".
+func (f *fakeGitHub) lastRelease() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastSeen
 }
 
 func (f *fakeGitHub) handler(t *testing.T) http.Handler {
@@ -47,6 +71,7 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			return
 		}
 		key := parts[0] + "/" + parts[1] + "@" + parts[4]
+		f.record(key)
 		if code, ok := f.status[key]; ok {
 			if f.rateLimit {
 				w.Header().Set("X-RateLimit-Remaining", "0")
@@ -861,5 +886,262 @@ func TestPlainHTTPOffServerIsRefusedWithoutStrictMode(t *testing.T) {
 	}
 	if got := errorCode(resp); got != CodeManifestInvalid {
 		t.Fatalf("error code = %q, want %q", got, CodeManifestInvalid)
+	}
+}
+
+/* ---------- release tags and asset names ---------- */
+
+// TestStableTagsAreUsed is the tag contract: client-stable and launcher-stable are
+// the permanent tags the server reads. A version tag (launcher-v1.0.0,
+// client-v1.0.0) only starts a workflow and must never be what the server asks
+// GitHub for.
+func TestStableTagsAreUsed(t *testing.T) {
+	cases := []struct {
+		path string
+		want string
+	}{
+		{"/launcher/stable/launcher-manifest.json", "artem205455/Nebula-Launcher@launcher-stable"},
+		{"/client/stable/client-manifest.json", "artem205455/Nebula-Client@client-stable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.want, func(t *testing.T) {
+			s := newTestServer(t, nil)
+			resp, body := get(t, s.http.URL+tc.path, nil)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d (%s)", resp.StatusCode, body)
+			}
+			if got := s.fake.lastRelease(); got != tc.want {
+				t.Fatalf("the server asked for %q, want %q", got, tc.want)
+			}
+			for _, versionTag := range []string{"launcher-v", "client-v", "installer-stable"} {
+				if strings.Contains(s.fake.lastRelease(), versionTag) {
+					t.Fatalf("the server asked for a %q tag", versionTag)
+				}
+			}
+		})
+	}
+}
+
+// TestManifestNamesAreResolved pins the two names the release workflows publish.
+func TestManifestNamesAreResolved(t *testing.T) {
+	s := newTestServer(t, nil)
+	cases := []struct {
+		path      string
+		component string
+	}{
+		{"/launcher/stable/launcher-manifest.json", "launcher"},
+		{"/client/stable/client-manifest.json", "client"},
+	}
+	for _, tc := range cases {
+		resp, body := get(t, s.http.URL+tc.path, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status = %d (%s)", tc.path, resp.StatusCode, body)
+		}
+		if got := resp.Header.Get("X-Nebula-Component"); got != tc.component {
+			t.Fatalf("%s: X-Nebula-Component = %q", tc.path, got)
+		}
+		if !strings.Contains(string(body), `"component": "`+tc.component+`"`) {
+			t.Fatalf("%s served the wrong document: %s", tc.path, body)
+		}
+	}
+}
+
+// TestPublishedAssetWithAWordJoinerIsResolved is the reported failure: the release
+// lists launcher-manifest.json with a U+2060 inside it, so byte equality finds
+// nothing while the name looks perfect in every UI.
+func TestPublishedAssetWithAWordJoinerIsResolved(t *testing.T) {
+	s := newTestServer(t, nil)
+	rel := s.fake.releases["artem205455/Nebula-Launcher@launcher-stable"]
+	want := rel.assets["launcher-manifest.json"]
+	rel.assets["launcher-manifest.json\u2060"] = want
+	delete(rel.assets, "launcher-manifest.json")
+
+	resp, body := get(t, s.http.URL+"/launcher/stable/launcher-manifest.json", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the manifest must be found despite the published word joiner: %d (%s)",
+			resp.StatusCode, body)
+	}
+	if !bytes.Equal(body, want) {
+		t.Fatal("the manifest bytes were changed by the fixup")
+	}
+	if got := resp.Header.Get("X-Nebula-Component"); got != "launcher" {
+		t.Fatalf("X-Nebula-Component = %q", got)
+	}
+}
+
+// TestPublishedPackageWithAWordJoinerIsResolved is the same for a package name, and
+// checks the bytes and the content type, not just the status.
+func TestPublishedPackageWithAWordJoinerIsResolved(t *testing.T) {
+	s := newTestServer(t, nil)
+	rel := s.fake.releases["artem205455/Nebula-Client@client-stable"]
+	want := rel.assets["nebula-client-1.0.0.zip"]
+	rel.assets["nebula-client-1.0.0.zip\u2060"] = want
+	delete(rel.assets, "nebula-client-1.0.0.zip")
+
+	resp, body := get(t, s.http.URL+"/client/stable/nebula-client-1.0.0.zip", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d (%s)", resp.StatusCode, body)
+	}
+	if !bytes.Equal(body, want) {
+		t.Fatalf("body = %q, want %q", body, want)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/zip" {
+		t.Fatalf("content type = %q", ct)
+	}
+}
+
+// TestRequestedAssetWithAWordJoinerIsResolved covers the other side: a URL that
+// carries the character must not break the lookup either.
+func TestRequestedAssetWithAWordJoinerIsResolved(t *testing.T) {
+	s := newTestServer(t, nil)
+	resp, body := get(t, s.http.URL+"/launcher/stable/launcher-manifest.json\u2060", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d (%s)", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), `"component": "launcher"`) {
+		t.Fatalf("unexpected document: %s", body)
+	}
+}
+
+// TestMissingAssetNamesWhatIsThereWithInvisibleCharacters proves the error body is
+// diagnosable: the published names are escaped and the codepoint that was removed
+// is named, instead of an apparently correct name being reported as missing.
+func TestMissingAssetNamesWhatIsThereWithInvisibleCharacters(t *testing.T) {
+	s := newTestServer(t, nil)
+	rel := s.fake.releases["artem205455/Nebula-Launcher@launcher-stable"]
+	rel.assets["nebula-launcher-3.0.0.zip\u2060"] = []byte("another version")
+	delete(rel.assets, "launcher-manifest.json")
+
+	resp, body := get(t, s.http.URL+"/launcher/stable/nebula-launcher-2.0.0.zip", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 (%s)", resp.StatusCode, body)
+	}
+	text := string(body)
+	for _, want := range []string{"U+2060", `\\u2060`, "nebula-launcher-3.0.0.zip"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the error should contain %q: %s", want, text)
+		}
+	}
+}
+
+/* ---------- what the server serves really verifies ---------- */
+
+// TestServedReleaseVerifies is the end-to-end guarantee: a manifest signed with a
+// real Ed25519 key and a package whose SHA-256 the manifest states come back
+// byte for byte, so the installer's and the launcher's own checks still pass.
+func TestServedReleaseVerifies(t *testing.T) {
+	seed, pub := signing.NewKeyPair()
+	priv := ed25519.NewKeyFromSeed(seed)
+	pkg := bytes.Repeat([]byte("launcher-package-"), 512)
+	sum := verify.SHA256Bytes(pkg)
+
+	doc := &manifest.Manifest{
+		Schema:     manifest.SupportedSchema,
+		Component:  manifest.ComponentLauncher,
+		Channel:    "stable",
+		Version:    "1.0.0",
+		ReleasedAt: time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC),
+		Entrypoint: "Nebula.exe",
+		KeyID:      "launcher-release-1",
+		Package: manifest.Package{
+			URL:    "https://nebula.test/launcher/stable/nebula-launcher-1.0.0.zip",
+			Size:   int64(len(pkg)),
+			SHA256: sum,
+			Format: "zip",
+		},
+	}
+	payload, err := doc.SigningPayload()
+	if err != nil {
+		t.Fatalf("SigningPayload: %v", err)
+	}
+	sig, err := signing.Sign(priv, payload)
+	if err != nil {
+		t.Fatalf("Sign: %v", err)
+	}
+	doc.Signature = sig
+	signed, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	s := newTestServer(t, nil)
+	rel := s.fake.releases["artem205455/Nebula-Launcher@launcher-stable"]
+	rel.assets["launcher-manifest.json"] = signed
+	rel.assets["nebula-launcher-1.0.0.zip"] = pkg
+
+	resp, body := get(t, s.http.URL+"/launcher/stable/launcher-manifest.json", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("manifest: status = %d (%s)", resp.StatusCode, body)
+	}
+	if !bytes.Equal(body, signed) {
+		t.Fatal("the manifest was not served byte for byte, so its signature would not verify")
+	}
+	served, err := manifest.Parse(body)
+	if err != nil {
+		t.Fatalf("the served manifest does not parse: %v", err)
+	}
+	servedPayload, err := served.SigningPayload()
+	if err != nil {
+		t.Fatalf("SigningPayload: %v", err)
+	}
+	if err := verify.Ed25519(pub, servedPayload, served.Signature); err != nil {
+		t.Fatalf("the served manifest's signature does not verify: %v", err)
+	}
+	if !verify.EqualHex(served.Package.NormalizedSHA256(), sum) {
+		t.Fatalf("the served manifest names %s, the package is %s",
+			served.Package.NormalizedSHA256(), sum)
+	}
+
+	resp, packageBody := get(t, s.http.URL+"/launcher/stable/nebula-launcher-1.0.0.zip", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("package: status = %d", resp.StatusCode)
+	}
+	if int64(len(packageBody)) != served.Package.Size {
+		t.Fatalf("served %d bytes, the manifest states %d", len(packageBody), served.Package.Size)
+	}
+	if got := verify.SHA256Bytes(packageBody); !verify.EqualHex(got, sum) {
+		t.Fatalf("the served package hashes to %s, the manifest states %s", got, sum)
+	}
+}
+
+// TestBothInstancesServeTheirOwnReleaseAndNothingElse is the port contract in one
+// test: each component's two assets resolve on its own instance, and the other
+// component's routes do not.
+func TestBothInstancesServeTheirOwnReleaseAndNothingElse(t *testing.T) {
+	client := newTestServer(t, func(c *Config) {
+		c.ServeComponent = "client"
+		c.PublicBaseURL = "http://151.115.98.31:39080"
+	})
+	launcher := newTestServer(t, func(c *Config) {
+		c.ServeComponent = "launcher"
+		c.PublicBaseURL = "http://151.115.98.31:39081"
+	})
+	// The deployed shape: each release is signed against its own address.
+	client.fake.releases["artem205455/Nebula-Client@client-stable"].assets["client-manifest.json"] =
+		manifest("client", "1.0.0", "http://151.115.98.31:39080/client/stable/nebula-client-1.0.0.zip")
+	launcher.fake.releases["artem205455/Nebula-Launcher@launcher-stable"].assets["launcher-manifest.json"] =
+		manifest("launcher", "1.0.0", "http://151.115.98.31:39081/launcher/stable/nebula-launcher-1.0.0.zip")
+
+	for _, path := range []string{
+		"/client/stable/client-manifest.json",
+		"/client/stable/nebula-client-1.0.0.zip",
+	} {
+		if resp, body := get(t, client.http.URL+path, nil); resp.StatusCode != http.StatusOK {
+			t.Fatalf("client port, %s: status = %d (%s)", path, resp.StatusCode, body)
+		}
+		if resp, _ := get(t, launcher.http.URL+path, nil); resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("launcher port answered %s with %d", path, resp.StatusCode)
+		}
+	}
+	for _, path := range []string{
+		"/launcher/stable/launcher-manifest.json",
+		"/launcher/stable/nebula-launcher-1.0.0.zip",
+	} {
+		if resp, body := get(t, launcher.http.URL+path, nil); resp.StatusCode != http.StatusOK {
+			t.Fatalf("launcher port, %s: status = %d (%s)", path, resp.StatusCode, body)
+		}
+		if resp, _ := get(t, client.http.URL+path, nil); resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("client port answered %s with %d", path, resp.StatusCode)
+		}
 	}
 }

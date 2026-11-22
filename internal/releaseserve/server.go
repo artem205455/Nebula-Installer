@@ -141,11 +141,27 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 			s.cfg.servedLabel(), component.Name), nil))
 		return
 	}
-	name := r.PathValue("asset")
+	// The requested name is cleaned with the same rule the published ones are, so
+	// an invisible character on either side cannot break the lookup. Both sides
+	// are logged when they are dirty: tolerating the character is not the same as
+	// approving of it.
+	name, removed := canonicalName(r.PathValue("asset"))
+	if len(removed) > 0 {
+		s.log.Warn("requested asset name contains characters that cannot be part of it",
+			"path", r.URL.Path, "removed", describeRemoved(removed), "cleaned", quoteName(name))
+		if name == "" {
+			s.writeError(w, r, newError(CodeNotFound,
+				"the requested asset name has no characters a release asset name can contain", nil))
+			return
+		}
+	}
 	kind, ok := allowedAsset(component, name)
 	if !ok {
-		s.writeError(w, r, newError(CodeNotFound,
-			fmt.Sprintf("%q is not an asset of the %s release", name, component.Name), nil))
+		s.writeError(w, r, newError(CodeNotFound, fmt.Sprintf(
+			"%s is not an asset of the %s release; it publishes %s and %s",
+			quoteName(name), component.Name,
+			quoteName(component.ManifestName),
+			quoteName("nebula-"+component.Name+"-<version>.zip")), nil))
 		return
 	}
 	asset, err := s.resolve(r.Context(), component, name)
@@ -213,9 +229,25 @@ func (s *Server) resolve(ctx context.Context, component Component, name string) 
 		return &asset, nil
 	}
 
-	asset, err := s.gh.Resolve(ctx, component.Repo, component.Tag, name)
+	asset, fixups, err := s.gh.Resolve(ctx, component.Repo, component.Tag, name)
+	// A published name that had to be cleaned is reported even when the lookup
+	// fails, so a 404 says which asset is misnamed instead of only that one is
+	// missing.
+	for _, fixup := range fixups {
+		s.log.Warn("release asset name contains characters that cannot be part of it",
+			"component", component.Name, "repo", component.Repo, "tag", component.Tag,
+			"published", quoteName(fixup.Published),
+			"cleaned", quoteName(fixup.Cleaned),
+			"removed", describeRemoved(fixup.Removed))
+	}
 	if err != nil {
 		return nil, err
+	}
+	// Headers carry the name the client asked for, never the corrupted published
+	// one: an invisible character in Content-Disposition would reach a client that
+	// then saves a file nobody can find again.
+	if cleaned, _ := canonicalName(asset.Name); cleaned != asset.Name {
+		asset.Name = cleaned
 	}
 	s.mu.Lock()
 	s.cache[key] = cachedAsset{asset: *asset, fetched: now}
