@@ -430,7 +430,7 @@ func (s *Server) servePackage(w http.ResponseWriter, r *http.Request, component 
 	if w.Header().Get("Accept-Ranges") == "" {
 		w.Header().Set("Accept-Ranges", "bytes")
 	}
-	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Type", assetContentType(asset.Name))
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", asset.Name))
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
