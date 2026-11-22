@@ -166,6 +166,8 @@ func (c Config) ValidateServeComponent() error {
 // component, and it would look identical on screen. Checking it at startup turns
 // that into a refusal to run rather than a release nobody can download.
 func (c Config) ValidateNames() error {
+	// The installer release contains a binary and checksum, not a signed
+	// component manifest. Its asset names are validated by allowedAsset.
 	for _, component := range []Component{c.Launcher, c.Client} {
 		name := component.ManifestName
 		if cleaned, removed := canonicalName(name); len(removed) > 0 || cleaned != name {
