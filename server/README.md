@@ -1,38 +1,33 @@
 # nebula-server — the distribution server
 
-One small Go binary that serves the two signed manifests and the two packages to
-players, streaming them out of the **private** GitHub release repositories with a
-token nothing else ever sees.
+One Go process serves the public website and all three distribution components. It streams the installer executable, the launcher's and client's signed manifests, and both packages from **private** GitHub Releases. The read-only PAT never leaves the server.
 
-It is deployed as **two instances of the same binary**, one per component, on two
-ports. Neither port answers for the other's component, so a release signed
-against the wrong port is refused instead of quietly installing the wrong thing.
+It runs as one process with two listeners: the distribution API on port 39079 and the embedded website on port 39082. The installer, launcher and client use distinct URL paths on the same distribution host.
 
-```
- player   ► http://151.115.98.31:39081/launcher/stable/launcher-manifest.json  (installer)
-          ► http://151.115.98.31:39081/launcher/stable/nebula-launcher-1.0.0.zip
- launcher ► http://151.115.98.31:39080/client/stable/client-manifest.json
-          ► http://151.115.98.31:39080/client/stable/nebula-client-1.0.0.zip
-                                 |  (both streamed verbatim from GitHub)
-                                 v
-                        private GitHub releases
-                        Nebula-Launcher @ launcher-stable
-                        Nebula-Client   @ client-stable
-```
+\x60\x60\x60text
+Website   https://nebula.xyz.ci/                                      -> :39082
+Downloads https://installer.nebula.xyz.ci/installer/stable/...        -> :39079
+Launcher  https://installer.nebula.xyz.ci/launcher/stable/...         -> :39079
+Client    https://installer.nebula.xyz.ci/client/stable/...           -> :39079
+
+                              one Go process
+                                     |
+                         private GitHub Releases
+                 Nebula-Installer / Nebula-Launcher / Nebula-Client
+\x60\x60\x60
 
 Nothing is stored on the server and nothing is re-signed: the manifest bytes are
 copied exactly as GitHub holds them, and packages are streamed with a fixed 128 KiB
 buffer (memory per download is flat, the speed is the player's line).
 
-Port **39079** belongs to the installer's own server. It is a different process
-with its own configuration, and nothing here touches it.
+Port **39079** is the unified distribution API. Port **39082** serves the website embedded from `internal/web/site`.
 
 ## Routes
 
 | Method | Path | Serves |
 | --- | --- | --- |
-| GET/HEAD | `/healthz` | JSON status: version, served component, configured repos and tags, whether a token is set |
-| GET | `/` | JSON index of the routes **this instance** serves |
+| GET/HEAD | `/healthz` | JSON status: version, served components, configured repositories and whether a token is set |
+| GET | `/` | JSON index of the distribution routes |\n| GET/HEAD | `/installer/stable/NebulaInstaller.exe` | installer executable from the private installer-stable release |\n| GET/HEAD | `/installer/stable/NebulaInstaller.exe.sha256` | installer checksum |
 | GET/HEAD | `/launcher/stable/launcher-manifest.json` | the signed launcher manifest, byte for byte (launcher instance) |
 | GET/HEAD | `/launcher/stable/nebula-launcher-<version>.zip` | the launcher package (launcher instance) |
 | GET/HEAD | `/client/stable/client-manifest.json` | the signed client manifest, byte for byte (client instance) |
@@ -83,10 +78,10 @@ Environment only — no flags, no config file.
 
 | Variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `GITHUB_TOKEN` | yes | — | PAT that can read the two private repositories. Fine-grained: Repository access → only `Nebula-Launcher` and `Nebula-Client`, Permissions → Contents: **Read-only**. Never leaves this process. |
-| `PUBLIC_BASE_URL` | recommended | — | The origin **this instance** is reached at, e.g. `http://151.115.98.31:39080`. A manifest is accepted when its `package.url` is under it, and flagged otherwise. |
-| `SERVE_COMPONENT` | no | — | `client` or `launcher`. The instance serves that component only and answers `404 component_not_served` for the other. Empty serves both. A value that names neither stops the process at startup. |
-| `LISTEN` | no | `:8080` | Bind address, e.g. `:39080` / `:39081`. |
+| `GITHUB_TOKEN` | yes | — | PAT that can read all three private repositories: `Nebula-Installer`, `Nebula-Launcher`, and `Nebula-Client`. Fine-grained: Contents: **Read-only**. Never leaves this process. |
+| `PUBLIC_BASE_URL` | recommended | — | Public HTTPS origin of the distribution API, e.g. `https://installer.nebula.xyz.ci`. A manifest is accepted when its `package.url` is under it, and flagged otherwise. |
+| `SERVE_COMPONENT` | no | — | Leave empty to serve installer, launcher and client together. Optional component restriction is for isolated testing only. |
+| `LISTEN` | no | `:8080` | Distribution API bind address; set to `:39079`.\n| `WEB_LISTEN` | no | `:39082` | Embedded website bind address. |
 | `LAUNCHER_REPO` | no | `artem205455/Nebula-Launcher` | `owner/name` of the launcher repository. |
 | `LAUNCHER_TAG` | no | `launcher-stable` | The release tag the server reads. |
 | `CLIENT_REPO` | no | `artem205455/Nebula-Client` | `owner/name` of the client repository. |
@@ -110,7 +105,7 @@ The token is only sent to the GitHub API host: `net/http` drops the
 storage host, which is what makes streaming from a private release work without
 ever handing the token to a CDN.
 
-## The two-instance deployment
+## Unified Plugged.host deployment
 
 ```
 /etc/nebula/client.env      SERVE_COMPONENT=client    LISTEN=:39080  PUBLIC_BASE_URL=http://151.115.98.31:39080
