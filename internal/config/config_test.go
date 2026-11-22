@@ -38,7 +38,8 @@ func TestCleanURLRemovesOnlyWhatCannotBeInAURL(t *testing.T) {
 			"http://151.115.98.31:39081/launcher/stable/launcher-manifest.json", 0},
 		{"http://151.115.98.31:39081/launcher/stable/launcher-manifest.json\u2060",
 			"http://151.115.98.31:39081/launcher/stable/launcher-manifest.json", 1},
-		{"  https://example.test/a\u200B.json \n", "https://example.test/a.json", 3},
+		// two leading spaces, a zero width space, a trailing space, a newline
+		{"  https://example.test/a\u200B.json \n", "https://example.test/a.json", 5},
 		{"https://example.test/\uFEFFa.json", "https://example.test/a.json", 1},
 	}
 	for _, tc := range cases {
