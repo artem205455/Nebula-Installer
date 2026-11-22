@@ -74,11 +74,7 @@ This repository's copy of the pieces it produces is
 
 These are integration points, deliberately isolated:
 
-1. **Distribution server.** `nebula-server` (this repository, `cmd/nebula-server`
-   and `server/`) serves both manifests and both packages over public HTTPS and
-   holds the only GitHub token in the system. Deploy it and point
-   `PUBLIC_BASE_URL` at it; the release workflows then sign manifests whose
-   `package.url` lives on that host. See [server/README.md](server/README.md).
+1. **Distribution server and website.** One Go process serves the embedded site on `:39082` and the installer, launcher and client releases on `:39079`. The private GitHub PAT is read-only and remains on the server. The public addresses are `https://nebula.xyz.ci` and `https://installer.nebula.xyz.ci`. See [server/README.md](server/README.md) and [server/PLUGGED-HOST.md](server/PLUGGED-HOST.md).
 2. **Signing keys.** `internal/keys/keys.go` ships an empty keyring on purpose.
    Generate the launcher key with `nebula-release keygen -key-id launcher-release-1`
    and paste the public key in — here **and** in the launcher, which verifies the
