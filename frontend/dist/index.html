@@ -5,13 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <title>Nebula</title>
+    <link rel="icon" href="logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
   </head>
-  <body data-screen="welcome">
+  <body data-screen="boot">
     <div class="app">
       <header class="titlebar">
         <div class="brand">
-          <img class="logo logo-sm" src="logo.png" alt="Nebula" draggable="false" />
+          <img class="logo logo-sm" src="logo.svg" alt="Nebula" draggable="false" />
           <span class="brand-name">Nebula</span>
         </div>
         <div class="window-buttons">
@@ -25,7 +26,22 @@
       </header>
 
       <main class="stage">
-        <section class="screen" data-screen="welcome">
+        <!-- The splash is a static mark on the same dark surface: it shows the
+             window is alive while the backend answers Bootstrap, then hands over
+             to the welcome screen. It reports no progress, because none exists. -->
+        <section class="screen boot" data-screen="boot">
+          <div class="grow"></div>
+          <img class="logo logo-splash" src="logo.svg" alt="Nebula" draggable="false" />
+          <div class="grow"></div>
+        </section>
+
+        <section class="screen welcome" data-screen="welcome" hidden>
+          <div class="grow"></div>
+          <h1 class="welcome-title">Nebula</h1>
+          <p class="welcome-lead" data-i18n="welcomeLead">
+            Установит Nebula Launcher: Java 8, Minecraft 1.8.9 и клиент лаунчер
+            подготовит сам.
+          </p>
           <div class="grow"></div>
           <footer class="actions">
             <button id="to-settings" class="btn primary" type="button" data-i18n="next">Далее</button>
@@ -55,8 +71,9 @@
 
         <section class="screen install" data-screen="install" hidden>
           <div class="grow"></div>
-          <img class="logo logo-lg" src="logo.png" alt="Nebula" draggable="false" />
+          <img class="logo logo-lg" src="logo.svg" alt="Nebula" draggable="false" />
           <div class="progress">
+            <p class="stage-text" id="stage"></p>
             <div class="bar"><div class="bar-fill" id="bar"></div></div>
             <div class="percent" id="percent">0%</div>
           </div>
@@ -70,9 +87,12 @@
             <svg viewBox="0 0 52 52" aria-hidden="true"><path d="M14 27l8 8 16-18" /></svg>
           </div>
           <p class="done-text" data-i18n="done">Готово</p>
+          <p class="done-detail" id="done-detail"></p>
           <div class="grow"></div>
           <footer class="actions">
-            <button id="close-done" class="btn primary" type="button" data-i18n="close">Закрыть</button>
+            <button id="open-logs-done" class="btn ghost" type="button" data-i18n="logs">Логи</button>
+            <button id="launch" class="btn primary" type="button" data-i18n="play" hidden>Играть</button>
+            <button id="close-done" class="btn ghost" type="button" data-i18n="close">Закрыть</button>
           </footer>
         </section>
 

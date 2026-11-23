@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	nebulaweb "github.com/nebula-client/installer/internal/web"
 )
 
 const (
@@ -31,12 +33,13 @@ type cachedAsset struct {
 	fetched time.Time
 }
 
-// Server serves the two components' manifests and packages, streaming the bytes
-// from GitHub without storing them.
+// Server serves the website and the three components' files, streaming the
+// bytes from GitHub without storing them.
 type Server struct {
-	cfg Config
-	gh  *GitHub
-	log *slog.Logger
+	cfg  Config
+	gh   *GitHub
+	log  *slog.Logger
+	site http.Handler
 
 	mu    sync.RWMutex
 	cache map[string]cachedAsset
@@ -55,19 +58,32 @@ func New(cfg Config, logger *slog.Logger) *Server {
 		cfg:   cfg,
 		gh:    NewGitHub(cfg.APIBase, cfg.Token, cfg.Version),
 		log:   logger,
+		site:  nebulaweb.Handler(),
 		cache: make(map[string]cachedAsset),
 		now:   time.Now,
 	}
 }
 
-// Handler is the whole HTTP surface.
+// Handler is the whole HTTP surface: the website at /, the route list at /api,
+// the health probe, and one route per component.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
-	mux.HandleFunc("GET /{$}", s.handleIndex)
+	mux.HandleFunc("GET /api", s.handleIndex)
 	mux.HandleFunc("GET /{component}/stable/{asset}", s.handleAsset)
-	mux.HandleFunc("GET /", s.handleNotFound)
+	mux.HandleFunc("GET /", s.handleSite)
 	return s.withLogging(s.withRecovery(mux))
+}
+
+// handleSite serves the embedded website. Anything the site does not contain is
+// answered with the server's own JSON 404: a mistyped release path must look
+// like a missing release, not like a missing page.
+func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
+	if !nebulaweb.Exists(r.URL.Path) {
+		s.handleNotFound(w, r)
+		return
+	}
+	s.site.ServeHTTP(w, r)
 }
 
 // Routes the server answers. They are the URLs the installer and the launcher
@@ -81,12 +97,14 @@ type routeInfo struct {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	routes := make([]routeInfo, 0, 5)
+	routes := make([]routeInfo, 0, 6)
 	for _, component := range s.cfg.components() {
-		if component.Name == "installer" {
+		if component.Name == s.cfg.Installer.Name {
 			routes = append(routes,
-				routeInfo{Path: "/installer/stable/NebulaInstaller.exe", Component: "installer", Repository: component.Repo, Tag: component.Tag, ContentType: "application/octet-stream"},
-				routeInfo{Path: "/installer/stable/NebulaInstaller.exe.sha256", Component: "installer", Repository: component.Repo, Tag: component.Tag, ContentType: "text/plain; charset=utf-8"},
+				routeInfo{Path: "/installer/stable/" + InstallerAsset, Component: component.Name,
+					Repository: component.Repo, Tag: component.Tag, ContentType: assetContentType(InstallerAsset)},
+				routeInfo{Path: "/installer/stable/" + InstallerChecksum, Component: component.Name,
+					Repository: component.Repo, Tag: component.Tag, ContentType: assetContentType(InstallerChecksum)},
 			)
 			continue
 		}
@@ -95,15 +113,17 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 			Component:   component.Name,
 			Repository:  component.Repo,
 			Tag:         component.Tag,
-			ContentType: "application/json",
+			ContentType: "application/json; charset=utf-8",
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":           "nebula-server",
 		"version":        s.cfg.Version,
 		"serveComponent": s.cfg.servedLabel(),
+		"site":           s.cfg.SiteURL,
+		"installer":      s.cfg.InstallerURL(),
+		"checksum":       s.cfg.InstallerChecksumURL(),
 		"routes":         routes,
-		"note":           "installer, launcher and client assets are streamed from private GitHub releases",
 	})
 }
 
@@ -112,6 +132,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":          "ok",
 		"version":         s.cfg.Version,
 		"publicBaseURL":   s.cfg.PublicBaseURL,
+		"siteURL":         s.cfg.SiteURL,
+		"installerURL":    s.cfg.InstallerURL(),
 		"serveComponent":  s.cfg.servedLabel(),
 		"tokenConfigured": s.cfg.Token != "",
 		"installer": map[string]string{"repo": s.cfg.Installer.Repo, "tag": s.cfg.Installer.Tag},
@@ -123,7 +145,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			"repo": s.cfg.Client.Repo,
 			"tag":  s.cfg.Client.Tag,
 		},
-		"assetCacheTTL": s.cfg.AssetCacheTTL.String(),
+		"assetCacheTTL":  s.cfg.AssetCacheTTL.String(),
 		"strictManifest": s.cfg.StrictManifestURL,
 	})
 }
@@ -164,11 +186,7 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	kind, ok := allowedAsset(component, name)
 	if !ok {
-		s.writeError(w, r, newError(CodeNotFound, fmt.Sprintf(
-			"%s is not an asset of the %s release; it publishes %s and %s",
-			quoteName(name), component.Name,
-			quoteName(component.ManifestName),
-			quoteName("nebula-"+component.Name+"-<version>.zip")), nil))
+		s.writeError(w, r, newError(CodeNotFound, notAnAsset(component, name), nil))
 		return
 	}
 	asset, err := s.resolve(r.Context(), component, name)
@@ -187,6 +205,19 @@ const (
 	kindManifest = "manifest"
 	kindPackage  = "package"
 )
+
+// notAnAsset explains what the component does publish, so a caller sees the real
+// names. A component without a manifest (the installer) publishes two fixed
+// files, and a message about a manifest would be wrong for it.
+func notAnAsset(component Component, name string) string {
+	if component.ManifestName == "" {
+		return fmt.Sprintf("%s is not a file of the %s release; it publishes %s and %s",
+			quoteName(name), component.Name, quoteName(InstallerAsset), quoteName(InstallerChecksum))
+	}
+	return fmt.Sprintf("%s is not an asset of the %s release; it publishes %s and %s",
+		quoteName(name), component.Name, quoteName(component.ManifestName),
+		quoteName("nebula-"+component.Name+"-<version>.zip"))
+}
 
 // allowedAsset decides whether a requested name is something this component's
 // release is allowed to contain. It keeps the proxy from becoming a generic
