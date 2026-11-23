@@ -26,6 +26,9 @@
       logs: "Логи",
       back: "Назад",
       done: "Готово",
+      play: "Играть",
+      welcomeLead:
+        "Установит Nebula Launcher: Java 8, Minecraft 1.8.9 и клиент лаунчер подготовит сам.",
       installed: "Уже установлено: {v}. Установка обновит файлы.",
       target: "Эту папку нельзя использовать для установки.",
       errors: {
@@ -54,6 +57,9 @@
       logs: "Logs",
       back: "Back",
       done: "Done",
+      play: "Play",
+      welcomeLead:
+        "Installs Nebula Launcher. The launcher provides Java 8, Minecraft 1.8.9 and the client itself.",
       installed: "Version {v} is already installed. Installing again updates the files.",
       target: "That folder cannot be used for the installation.",
       errors: {
@@ -111,11 +117,31 @@
 
   /* ---------- state ---------- */
 
+  // The stage names the backend reports, in the interface language. The backend
+  // sends its own English label as p.message; this only translates it when the
+  // stage is one we know, so an unknown stage still shows something real.
+  const STAGES = {
+    ru: {
+      prepare: "Подготовка",
+      manifest: "Чтение манифеста",
+      download: "Загрузка Nebula Launcher",
+      verify: "Проверка SHA-256",
+      decrypt: "Расшифровка пакета",
+      extract: "Установка файлов",
+      commit: "Завершение установки",
+      shortcut: "Создание ярлыка",
+      cleanup: "Очистка",
+      done: "Установка завершена",
+    },
+    en: {},
+  };
+
   const state = {
-    screen: "welcome",
+    screen: "boot",
     target: "",
     installed: null,
     busy: false,
+    canLaunch: false,
     percent: 0,
   };
 
@@ -131,7 +157,11 @@
     start: $("#start"),
     bar: $("#bar"),
     percent: $("#percent"),
+    stage: $("#stage"),
     cancel: $("#cancel"),
+    launch: $("#launch"),
+    doneDetail: $("#done-detail"),
+    doneLogs: $("#open-logs-done"),
     errorText: $("#error-text"),
     errorDetail: $("#error-detail"),
     retry: $("#retry"),
@@ -173,26 +203,46 @@
   function resetProgress() {
     state.percent = 0;
     el.bar.style.width = "0%";
+    el.bar.classList.remove("moving");
     el.percent.textContent = "0%";
+    el.stage.textContent = "";
   }
 
   // Real progress only, and never backwards: the backend already reports a
-  // monotonic percentage, and this keeps a late or repeated event from moving
-  // the bar back.
+  // monotonic percentage, and this keeps a late or repeated event from moving the
+  // bar back. The highlight follows the bar, so an install that has not started
+  // moving does not look busy.
   function renderProgress(p) {
     const incoming = Number(p && p.percent);
     if (Number.isFinite(incoming) && incoming > state.percent) {
       state.percent = Math.min(100, incoming);
     }
     el.bar.style.width = state.percent + "%";
+    el.bar.classList.toggle("moving", state.percent > 0);
     el.percent.textContent = Math.floor(state.percent) + "%";
+    if (p && p.stage) {
+      const labels = STAGES[lang] || {};
+      el.stage.textContent = labels[p.stage] || p.message || "";
+    }
   }
 
-  function showDone() {
+  // Play only exists when the backend has confirmed a launcher it can start:
+  // offering to run something that is not there is worse than hiding the button.
+  function updateDoneActions() {
+    if (el.launch) el.launch.hidden = !state.canLaunch;
+  }
+
+  function showDone(res) {
     state.busy = false;
     state.percent = 100;
     el.bar.style.width = "100%";
     el.percent.textContent = "100%";
+    el.bar.classList.remove("moving");
+    el.stage.textContent = "";
+    if (el.doneDetail) {
+      el.doneDetail.textContent = res && res.version ? "v" + res.version : "";
+    }
+    updateDoneActions();
     show("done");
   }
 
@@ -322,6 +372,20 @@
     el.cancel.addEventListener("click", cancelInstall);
     el.retry.addEventListener("click", backToSettings);
     el.logs.addEventListener("click", () => call("OpenLogFolder").catch(() => {}));
+    if (el.doneLogs) el.doneLogs.addEventListener("click", () => call("OpenLogFolder").catch(() => {}));
+    if (el.launch) {
+      el.launch.addEventListener("click", () => {
+        // LaunchClient starts the installed launcher detached and returns; the
+        // installer has nothing left to do, so it closes once that succeeded.
+        el.launch.disabled = true;
+        call("LaunchClient")
+          .then(() => call("QuitApp"))
+          .catch((err) => {
+            el.launch.disabled = false;
+            showError({ code: "unknown", message: String(err) });
+          });
+      });
+    }
     $("#close-done").addEventListener("click", () => call("QuitApp"));
     $("#close-error").addEventListener("click", () => call("QuitApp"));
     $("#btn-close").addEventListener("click", () => call("QuitApp"));
@@ -341,6 +405,8 @@
     eventsApi.EventsOn("install:state", (next) => {
       if (!next) return;
       state.installed = next.installed || null;
+      state.canLaunch = !!next.canLaunch;
+      updateDoneActions();
       if (next.targetDir) {
         state.target = next.targetDir;
         if (!el.path.value) el.path.value = next.targetDir;
@@ -354,9 +420,9 @@
     });
   }
 
-  // The logo is a single file (frontend/dist/logo.png). Until it is in the
-  // repository the project's own SVG mark is shown, so the window never renders
-  // a broken image.
+  // The logo is frontend/dist/logo.svg, the project's own mark. The fallback below
+  // stays for a build where the file is missing: the window must never render a
+  // broken image, and it must never show a letter in place of the mark.
   function ensureLogoFallback() {
     document.querySelectorAll("img.logo").forEach((img) => {
       const fallback = () => {
@@ -373,6 +439,7 @@
   }
 
   async function boot() {
+    const startedAt = Date.now();
     applyI18n();
     ensureLogoFallback();
     wire();
@@ -399,17 +466,26 @@
         state.target = initial.targetDir || "";
         state.installed = initial.installed || null;
         state.busy = !!initial.busy;
+        state.canLaunch = !!initial.canLaunch;
         el.path.value = state.target;
+        updateDoneActions();
       }
     } catch (err) {
       console.warn("[nebula] bootstrap failed", err);
     }
+
+    // Hold the mark for a moment so a fast start does not flash through the
+    // splash, then hand over to the first real screen. Nothing here implies
+    // progress: the splash only says the window is alive.
+    const remaining = Math.max(0, 320 - (Date.now() - startedAt));
+    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
 
     if (state.busy) {
       resetProgress();
       show("install");
       return;
     }
+    updateDoneActions();
     show("welcome");
   }
 

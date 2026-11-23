@@ -21,15 +21,19 @@ library. The launcher does all of that, and updates the client itself.
 +-----------------------------------------------------------------+
 ```
 
-Three screens, nothing else:
+Five screens, nothing else:
 
-1. **welcome** — the Nebula mark in the top-left corner and a Next button.
-2. **settings** — the install folder with Browse, one "Create a desktop
+1. **splash** — the mark alone on the dark surface while the backend answers, then
+   a fade into the first screen. It reports no progress, because none exists yet.
+2. **welcome** — the product name, one line about what gets installed, Next.
+3. **settings** — the install folder with Browse, one "Create a desktop
    shortcut" checkbox, and Start installation. The folder is resolved, created
    and write-probed before anything is downloaded.
-3. **installing** — the mark centred, the progress bar and the percentage, both
-   fed by the real installation progress; then a short "done" state, or a
-   message with the log one click away.
+4. **installing** — the mark centred, the current stage, the progress bar and the
+   percentage, all fed by the real installation progress; Cancel stops the run.
+5. **done / error** — "Готово" with Logs, Play (only when the backend confirms a
+   launcher it can start) and Close; failures show a plain message with the log
+   one click away and a way back to retry.
 
 ## What works today
 
@@ -74,7 +78,14 @@ This repository's copy of the pieces it produces is
 
 These are integration points, deliberately isolated:
 
-1. **Distribution server and website.** One Go process serves the embedded site on `:39082` and the installer, launcher and client releases on `:39079`. The private GitHub PAT is read-only and remains on the server. The public addresses are `https://nebula.xyz.ci` and `https://installer.nebula.xyz.ci`. See [server/README.md](server/README.md) and [server/PLUGGED-HOST.md](server/PLUGGED-HOST.md).
+1. **Distribution server and website.** One Go process serves the embedded site,
+   the installer, the launcher and the client: `/` is the page, `/api` lists the
+   routes, `/healthz` reports the configuration. The public addresses are
+   `https://nebula.xyz.ci` and `https://installer.nebula.xyz.ci`; the process
+   listens on one local port (`LISTEN`) and `WEB_LISTEN` is optional, for a proxy
+   that wants the site on its own local address. The private GitHub PAT is
+   read-only and remains on the server. See [server/README.md](server/README.md)
+   and [server/PLUGGED-HOST.md](server/PLUGGED-HOST.md).
 2. **Signing keys.** `internal/keys/keys.go` ships an empty keyring on purpose.
    Generate the launcher key with `nebula-release keygen -key-id launcher-release-1`
    and paste the public key in — here **and** in the launcher, which verifies the
@@ -93,11 +104,10 @@ These are integration points, deliberately isolated:
 ├── app.go                       UI boundary: bound methods, events, state
 ├── wails.json                   Wails project config (no Node build step)
 ├── frontend/dist/               Hand written HTML/CSS/JS, embedded as is
-│   ├── index.html               Three screens: welcome, settings, installing
-│   ├── styles.css               Dark surface, blue accent from the mark
+│   ├── index.html               Splash, welcome, settings, installing, done, error
+│   ├── styles.css               Dark surface, the mark's violet accent (#8B5CF6)
 │   ├── app.js                   Bindings, events, i18n (ru/en), design mock
-│   ├── logo.png                 The Nebula mark (add the exported file here)
-│   └── logo.svg                 Fallback mark, used until logo.png exists
+│   └── logo.svg                 The Nebula mark, byte for byte the project's own
 ├── internal/
 │   ├── archive/                 Safe zip extraction
 │   ├── config/                  Constants and build-time overridable defaults
@@ -151,9 +161,10 @@ git tag v1.0.0 && git push origin v1.0.0
 ```
 
 The workflow builds `NebulaInstaller.exe` with the launcher manifest URL baked in
-from `LAUNCHER_MANIFEST_URL` and publishes it, with its `.sha256`, to
-`RELEASES_REPO` under the stable tag `installer-stable`. It refuses to run when
-that URL, the repository or the token is missing.
+(`LAUNCHER_MANIFEST_URL`, defaulting to the production address) and publishes it
+with its `.sha256` into this repository's own private `installer-stable` release.
+`nebula-server` serves that file at
+`https://installer.nebula.xyz.ci/installer/stable/NebulaInstaller.exe`.
 
 The launcher and the client are released by their own workflows in their own
 repositories (tags `launcher-v*` and `client-v*`), so each component ships without

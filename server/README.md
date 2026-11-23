@@ -7,10 +7,11 @@ server and is never returned to a client.
 ## Public architecture
 
 ```text
-https://nebula.xyz.ci/                         -> website listener :39082
-https://installer.nebula.xyz.ci/installer/...  -> distribution listener :39079
-https://installer.nebula.xyz.ci/launcher/...   -> distribution listener :39079
-https://installer.nebula.xyz.ci/client/...     -> distribution listener :39079
+https://nebula.xyz.ci/                         -> the website
+https://installer.nebula.xyz.ci/               -> the website, /api, /healthz
+https://installer.nebula.xyz.ci/installer/...  -> the Windows installer
+https://installer.nebula.xyz.ci/launcher/...   -> the launcher
+https://installer.nebula.xyz.ci/client/...     -> the client
 
                          one Go process
                                |
@@ -18,15 +19,21 @@ https://installer.nebula.xyz.ci/client/...     -> distribution listener :39079
               Nebula-Installer / Nebula-Launcher / Nebula-Client
 ```
 
+Both names reach the same handler on `LISTEN`, so one listener serves the page
+and every download. `WEB_LISTEN` is optional and only adds a second local
+address for a proxy that wants the site separately.
+
 The website is embedded from `internal/web/site`. It does not need a separate
 web host or filesystem deployment.
 
-## Routes on the distribution listener
+## Routes
 
 | Method | Path | Source |
 | --- | --- | --- |
-| GET/HEAD | `/healthz` | Health and repository configuration |
-| GET | `/` | JSON route index |
+| GET/HEAD | `/` | The embedded website |
+| GET/HEAD | `/assets/...` | The site's stylesheet, script and logo |
+| GET/HEAD | `/healthz` | Health, public addresses and repository configuration |
+| GET | `/api` | JSON route index |
 | GET/HEAD | `/installer/stable/NebulaInstaller.exe` | `Nebula-Installer@installer-stable` |
 | GET/HEAD | `/installer/stable/NebulaInstaller.exe.sha256` | Installer checksum |
 | GET/HEAD | `/launcher/stable/launcher-manifest.json` | Signed launcher manifest |
@@ -47,8 +54,9 @@ See `server/plugged-host.env.example`. Required values:
 | --- | --- |
 | `GITHUB_TOKEN` | Fine-grained PAT, Contents: Read-only on all three private repos |
 | `LISTEN` | `:39079` |
-| `WEB_LISTEN` | `:39082` |
-| `PUBLIC_BASE_URL` | `https://installer.nebula.xyz.ci` |
+| `WEB_LISTEN` | Empty by default; set it only to bind the site on a second local port |
+| `PUBLIC_BASE_URL` | `https://installer.nebula.xyz.ci` (also the default) |
+| `SITE_URL` | `https://nebula.xyz.ci` (also the default) |
 | `SERVE_COMPONENT` | Empty |
 | `INSTALLER_REPO` | `artem205455/Nebula-Installer` |
 | `INSTALLER_TAG` | `installer-stable` |
@@ -67,7 +75,8 @@ Use the Go runtime, repository root as the working directory, and
 `./cmd/nebula-server` as the main package. Do not select the repository-root
 `main.go`: that is the Wails Windows installer.
 
-Assign TCP ports 39079 and 39082 to the application. Configure the variables
+Assign one TCP port to the application (`LISTEN`, 39079 in this deployment).
+Configure the variables
 above in the panel. No shell console, Node.js, Python, Docker or systemd is
 required if the panel's Go runtime builds the selected package.
 
@@ -78,8 +87,8 @@ Deployment details and smoke checks: [PLUGGED-HOST.md](PLUGGED-HOST.md).
 The Go listeners speak HTTP on their assigned ports. A TLS-capable reverse
 proxy or tunnel must terminate HTTPS and route by hostname:
 
-- `nebula.xyz.ci` to port 39082.
-- `installer.nebula.xyz.ci` to port 39079.
+- `nebula.xyz.ci` to that port.
+- `installer.nebula.xyz.ci` to that port.
 
 DNS records by themselves do not issue TLS certificates or map hostnames to
 nonstandard ports. Keep response streaming enabled and preserve the Range,

@@ -1,23 +1,31 @@
 /* Nebula Installer.
-   Three screens, one dark surface, a blue accent taken from the logo mark.
-   Nothing decorative: the window is the interface. */
+
+   One dark surface and the mark's own violet — the palette is taken from
+   logo.svg, not invented next to it. Nothing decorative: the window is the
+   interface. */
 
 :root {
-  --bg: #0a0b0f;
-  --surface: rgba(255, 255, 255, 0.045);
-  --surface-hover: rgba(255, 255, 255, 0.09);
-  --line: rgba(255, 255, 255, 0.07);
-  --text: #edeff5;
-  --dim: #878da2;
-  --accent: #2f7bff;
-  --accent-strong: #1b5fd9;
-  --accent-soft: #6ba6ff;
-  --danger: #ff8f8f;
+  /* Surfaces: graphite, not pure black, so the violet reads as an accent. */
+  --bg: #0b0b10;
+  --surface: #14141b;
+  --surface-hover: #1b1b24;
+  --line: rgba(196, 181, 253, 0.1);
+  --text: #ede9fe;
+  --dim: #928ba8;
+  /* The mark's own gradient. */
+  --accent: #8b5cf6;
+  --accent-strong: #6d28d9;
+  --accent-soft: #c4b5fd;
+  --danger: #ff9d9d;
   --radius: 12px;
 }
 
 * {
   box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
 }
 
 html,
@@ -69,9 +77,11 @@ body {
   transition: opacity 160ms ease;
 }
 
-/* On the installation screen the logo moves to the centre of the window, so the
-   small one steps aside without changing the titlebar height or the drag area. */
-body[data-screen="install"] .brand {
+/* On the working screens the logo moves into the content area, so the small one
+   in the titlebar steps aside without changing the height or the drag area. */
+body[data-screen="install"] .brand,
+body[data-screen="done"] .brand,
+body[data-screen="error"] .brand {
   opacity: 0;
 }
 
@@ -92,7 +102,26 @@ body[data-screen="install"] .brand {
   width: auto;
   max-width: 70%;
   margin: 0 auto;
-  filter: drop-shadow(0 12px 30px rgba(47, 123, 255, 0.28));
+  filter: drop-shadow(0 12px 30px rgba(139, 92, 246, 0.3));
+}
+
+.logo-splash {
+  height: 92px;
+  width: auto;
+  margin: 0 auto;
+  filter: drop-shadow(0 16px 40px rgba(139, 92, 246, 0.34));
+  animation: splash-in 420ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@keyframes splash-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .brand-name {
@@ -137,7 +166,7 @@ body[data-screen="install"] .brand {
 }
 
 .win-btn:last-child:hover {
-  background: rgba(255, 143, 143, 0.16);
+  background: rgba(255, 157, 157, 0.16);
   color: #ffd7d7;
 }
 
@@ -181,6 +210,28 @@ body[data-screen="install"] .brand {
   flex: 1 1 auto;
 }
 
+/* The mark holds the window for a moment on start-up, then the welcome screen
+   fades in; no spinner and no progress, because nothing is being measured yet. */
+.screen.boot {
+  animation: fade 220ms ease both;
+}
+
+.welcome-title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 300;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+}
+
+.welcome-lead {
+  margin: 12px 0 0;
+  max-width: 34ch;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+
 /* ---------- form ---------- */
 
 .field {
@@ -218,12 +269,12 @@ body[data-screen="install"] .brand {
 
 .path:focus {
   outline: none;
-  border-color: rgba(47, 123, 255, 0.7);
-  background: rgba(47, 123, 255, 0.08);
+  border-color: rgba(139, 92, 246, 0.7);
+  background: rgba(139, 92, 246, 0.1);
 }
 
 .path.invalid {
-  border-color: rgba(255, 143, 143, 0.65);
+  border-color: rgba(255, 157, 157, 0.65);
 }
 
 .hint {
@@ -254,7 +305,7 @@ body[data-screen="install"] .brand {
   height: 15px;
   margin: 0;
   border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(196, 181, 253, 0.24);
   background: var(--surface);
   display: grid;
   place-items: center;
@@ -306,11 +357,11 @@ body[data-screen="install"] .brand {
 .btn.primary {
   background: linear-gradient(180deg, var(--accent), var(--accent-strong));
   color: #fff;
-  box-shadow: 0 8px 22px rgba(27, 95, 217, 0.35);
+  box-shadow: 0 8px 22px rgba(109, 40, 217, 0.4);
 }
 
 .btn.primary:hover {
-  background: linear-gradient(180deg, #4b8dff, #2068e8);
+  background: linear-gradient(180deg, #9d76ff, #7c3aed);
 }
 
 .btn.ghost {
@@ -366,12 +417,22 @@ body[data-screen="install"] .brand {
   gap: 12px;
 }
 
+/* What the backend is doing right now: "Preparing", "Downloading", … */
+.stage-text {
+  margin: 0;
+  min-height: 16px;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: var(--dim);
+  text-align: center;
+}
+
 .bar {
   position: relative;
   width: 100%;
   height: 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(196, 181, 253, 0.1);
   overflow: hidden;
 }
 
@@ -381,15 +442,22 @@ body[data-screen="install"] .brand {
   width: 0;
   border-radius: 999px;
   background: linear-gradient(90deg, var(--accent-strong), var(--accent), var(--accent-soft));
-  box-shadow: 0 0 14px rgba(47, 123, 255, 0.55);
+  box-shadow: 0 0 14px rgba(139, 92, 246, 0.55);
   transition: width 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
+/* The highlight runs only once the bar has actually moved: a shimmer over an
+   empty bar would claim activity the backend has not reported. */
 .bar-fill::after {
   content: "";
   position: absolute;
   inset: 0;
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  opacity: 0;
+}
+
+.bar-fill.moving::after {
+  opacity: 1;
   animation: sweep 1.8s linear infinite;
 }
 
@@ -422,7 +490,7 @@ body[data-screen="install"] .brand {
   stroke-width: 2.6;
   stroke-linecap: round;
   stroke-linejoin: round;
-  filter: drop-shadow(0 0 16px rgba(47, 123, 255, 0.45));
+  filter: drop-shadow(0 0 16px rgba(139, 92, 246, 0.45));
 }
 
 .done-text {
@@ -430,6 +498,14 @@ body[data-screen="install"] .brand {
   text-align: center;
   font-size: 15px;
   font-weight: 600;
+}
+
+.done-detail {
+  margin: 6px 0 0;
+  min-height: 15px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--dim);
 }
 
 .error-text {
@@ -455,6 +531,16 @@ body[data-screen="install"] .brand {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(196, 181, 253, 0.16);
   border-radius: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen,
+  .logo-splash,
+  .bar-fill,
+  .bar-fill.moving::after {
+    animation: none;
+    transition: none;
+  }
 }
