@@ -1,4 +1,4 @@
-// Package shortcut creates the Windows desktop shortcut.
+// Package shortcut creates the Windows desktop and Start menu shortcuts.
 package shortcut
 
 import (
@@ -20,6 +20,9 @@ type Spec struct {
 	WorkingDir  string
 	IconPath    string
 	Description string
+	// Kind says where the shortcut belongs: the desktop (the zero value) or the
+	// Start menu, in a group folder named after it.
+	Kind Kind
 }
 
 func (s Spec) validate() error {
