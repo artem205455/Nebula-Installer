@@ -43,16 +43,44 @@ jobs:
         shell: bash
         run: go test -count=1 ./internal/... ./cmd/...
 
+      # The address is compiled into the installer and the version is what the
+      # tag promises: both are checked here, so a release cannot publish a build
+      # that points somewhere else or claims a version the source does not carry.
       - name: Check the release configuration
         shell: bash
         env:
           LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json
         run: |
           set -euo pipefail
-          if [ -z "${LAUNCHER_MANIFEST_URL:-}" ]; then
-            echo "::error::LAUNCHER_MANIFEST_URL is not set: the installer would not know where the launcher manifest is"
+
+          declared="$(sed -n 's/^[[:space:]]*InstallerVersion[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' internal/config/config.go | head -n1)"
+          product="$(sed -n 's/.*"productVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' wails.json | head -n1)"
+          if [ -z "${declared}" ] || [ -z "${product}" ]; then
+            echo "::error::cannot read the installer version from internal/config/config.go or wails.json"
             exit 1
           fi
+          if [ "${declared}" != "${product}" ]; then
+            echo "::error::internal/config declares ${declared} but wails.json says ${product}"
+            exit 1
+          fi
+          echo "installer version: ${declared}"
+
+          # A tagged build must match the source. workflow_dispatch is a dry run
+          # of the same build and skips only the tag comparison.
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${declared}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match the installer version v${declared}"
+            exit 1
+          fi
+
+          # The manifest address ends up inside every copy of the installer, so it
+          # has to be the production distribution server over https.
+          case "${LAUNCHER_MANIFEST_URL}" in
+            https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json) ;;
+            *)
+              echo "::error::LAUNCHER_MANIFEST_URL is not the production launcher manifest: ${LAUNCHER_MANIFEST_URL}"
+              exit 1
+              ;;
+          esac
 
       - name: Build the installer
         shell: bash
@@ -81,6 +109,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          VERSION="$(sed -n 's/^[[:space:]]*InstallerVersion[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' internal/config/config.go | head -n1)"
           TAG="installer-stable"
           ASSETS=(
             "build/bin/NebulaInstaller.exe"
@@ -88,11 +117,14 @@ jobs:
           )
           if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${ASSETS[@]}" --repo "${REPO}" --clobber
+            gh release edit "${TAG}" --repo "${REPO}" \
+              --title "Nebula Installer ${VERSION}" \
+              --notes "Nebula Installer ${VERSION}. Installs the launcher; the launcher installs and updates the client."
           else
             gh release create "${TAG}" "${ASSETS[@]}" \
               --repo "${REPO}" \
-              --title "Nebula Installer" \
-              --notes "The Nebula Installer. It installs the launcher; the launcher installs and updates the client." \
+              --title "Nebula Installer ${VERSION}" \
+              --notes "Nebula Installer ${VERSION}. Installs the launcher; the launcher installs and updates the client." \
               --latest
           fi
-          echo "published ${REPO}@${TAG}"
+          echo "published ${REPO}@${TAG} as Nebula Installer ${VERSION}"
