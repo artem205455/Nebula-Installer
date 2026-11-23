@@ -51,7 +51,7 @@ jobs:
       - name: Check the release configuration
         shell: bash
         env:
-          LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
+          LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL || 'https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json' }}
         run: |
           set -euo pipefail
           if [ -z "${LAUNCHER_MANIFEST_URL:-}" ]; then
@@ -62,7 +62,7 @@ jobs:
       - name: Build the installer
         shell: bash
         env:
-          LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
+          LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL || 'https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json' }}
         run: |
           set -euo pipefail
           ldflags="-s -w -X github.com/nebula-client/installer/internal/config.ManifestURL=${LAUNCHER_MANIFEST_URL}"
