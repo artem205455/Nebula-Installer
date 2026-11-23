@@ -23,7 +23,7 @@ func create(spec Spec) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("create shortcut: %v: %s", err, strings.TrimSpace(text))
 	}
-	path := lastLine(text)
+	path := markedPath(text)
 	if path == "" || !strings.HasSuffix(strings.ToLower(path), ".lnk") {
 		return "", fmt.Errorf("create shortcut: unexpected output %q", strings.TrimSpace(text))
 	}
@@ -52,6 +52,7 @@ var Remove = remove
 func buildScript(spec Spec) string {
 	var b strings.Builder
 	b.WriteString("$ErrorActionPreference = 'Stop'\n")
+	b.WriteString("$ProgressPreference = 'SilentlyContinue'\n")
 	b.WriteString(spec.FolderScript() + "\n")
 	b.WriteString("if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }\n")
 	fmt.Fprintf(&b, "$path = Join-Path $dir %s\n", quotePS(spec.Name+".lnk"))
@@ -72,7 +73,8 @@ func buildScript(spec Spec) string {
 	}
 	b.WriteString("$sc.WindowStyle = 1\n")
 	b.WriteString("$sc.Save()\n")
-	b.WriteString("Write-Output $path\n")
+	// The marker is what the caller reads; nothing else in the output is a path.
+	fmt.Fprintf(&b, "Write-Output (%s + $path)\n", quotePS(linkMarker))
 	return b.String()
 }
 

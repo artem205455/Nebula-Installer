@@ -64,6 +64,28 @@ func quotePS(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
+// linkMarker prefixes the one line the PowerShell script prints on success.
+const linkMarker = "NEBULA-LNK:"
+
+// markedPath returns the shortcut path the script printed, ignoring everything
+// else on the stream.
+//
+// PowerShell writes first-run module messages and progress records to the same
+// output on a profile that has never run it ("Preparing modules for first use"),
+// sometimes wrapped in a CLIXML envelope. Taking the last line of that output —
+// which is what this used to do — returns the wrapper instead of the path, so a
+// fresh Windows account could not install at all. Only the marked line is read.
+func markedPath(out string) string {
+	path := ""
+	for _, line := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, linkMarker) {
+			path = strings.TrimSpace(strings.TrimPrefix(line, linkMarker))
+		}
+	}
+	return path
+}
+
 // lastLine keeps only the final non-empty line of a command's output, so a
 // PowerShell warning cannot be mistaken for the shortcut path.
 func lastLine(out string) string {
