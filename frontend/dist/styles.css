@@ -551,3 +551,96 @@ body[data-screen="error"] .brand {
     transition: none;
   }
 }
+
+
+/* Maintenance screens. They are lists rather than one message, so they scroll
+   inside the fixed window instead of pushing the actions out of it. */
+.screen.manage {
+  overflow-y: auto;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.screen-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--text);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 156px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--btn-radius);
+  background: var(--surface);
+}
+
+.list-item.usable {
+  border-color: rgba(86, 170, 255, 0.45);
+}
+
+.item-path {
+  font-size: 11px;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.item-meta {
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.manage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid rgba(255, 141, 141, 0.4);
+  border-radius: var(--btn-radius);
+  background: var(--surface);
+}
+
+.btn.danger {
+  border-color: rgba(255, 141, 141, 0.5);
+  color: var(--danger);
+}
+
+.btn.danger:hover {
+  background: rgba(255, 141, 141, 0.12);
+}
+
+.btn.compact {
+  padding: 6px 10px;
+  font-size: 11px;
+}
+
+.problem {
+  font-size: 11px;
+  color: var(--danger);
+}
+
+.fact {
+  font-size: 11px;
+  color: var(--dim);
+  word-break: break-all;
+}

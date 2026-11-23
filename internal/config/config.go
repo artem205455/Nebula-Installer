@@ -40,6 +40,9 @@ const (
 	// UninstallFlag makes the installer remove an installation instead of
 	// installing one. Windows starts it from the Apps & features entry.
 	UninstallFlag = "--uninstall"
+	// InstallerInfoPath is the route the distribution server answers with the
+	// published installer's version and addresses.
+	InstallerInfoPath = "/installer/stable/installer-info.json"
 	// FreeSpaceMargin is the room that must stay free beyond the package on
 	// both the install folder and the temp folder before a download starts.
 	FreeSpaceMargin int64 = 128 << 20
@@ -132,6 +135,18 @@ func invisibleRune(r rune) bool {
 		return true
 	}
 	return r < 0x20 || r == 0x7F
+}
+
+// InstallerInfoURL is where this build asks for the published installer's
+// version. It is derived from ManifestURL — same scheme and host — so a build
+// pointed at a mirror asks that mirror, and nothing has to be configured twice.
+func InstallerInfoURL() string {
+	cleaned, _ := CleanURL(ManifestURL)
+	u, err := url.Parse(strings.TrimSpace(cleaned))
+	if err != nil || u.Host == "" {
+		return "https://installer.nebula.xyz.ci" + InstallerInfoPath
+	}
+	return u.Scheme + "://" + u.Host + InstallerInfoPath
 }
 
 // PlainHTTPHosts lists the "host:port" values for which a plain http release URL

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	nebulaConfig "github.com/nebula-client/installer/internal/config"
 	nebulaweb "github.com/nebula-client/installer/internal/web"
 )
 
@@ -70,9 +71,27 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /api", s.handleIndex)
+	mux.HandleFunc("GET /installer/stable/installer-info.json", s.handleInstallerInfo)
 	mux.HandleFunc("GET /{component}/stable/{asset}", s.handleAsset)
 	mux.HandleFunc("GET /", s.handleSite)
 	return s.withLogging(s.withRecovery(mux))
+}
+
+// handleInstallerInfo describes the installer this server publishes, so an
+// installed copy can tell whether a newer one exists.
+//
+// The version comes from the source the release workflow checks the tag
+// against, not from a release name: the installer's release tag is a fixed name
+// ("installer-stable"), so it carries no version to compare.
+func (s *Server) handleInstallerInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"name":        "Nebula Installer",
+		"version":     nebulaConfig.InstallerVersion,
+		"channel":     nebulaConfig.Channel,
+		"url":         s.cfg.InstallerURL(),
+		"checksumUrl": s.cfg.InstallerChecksumURL(),
+		"notes":       "Nebula Installer " + nebulaConfig.InstallerVersion,
+	})
 }
 
 // handleSite serves the embedded website. Anything the site does not contain is

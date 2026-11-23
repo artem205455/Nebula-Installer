@@ -4,15 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nebula-client/installer/internal/config"
 	"github.com/nebula-client/installer/internal/installer"
 	"github.com/nebula-client/installer/internal/logx"
 	"github.com/nebula-client/installer/internal/paths"
+	"github.com/nebula-client/installer/internal/selfupdate"
 	"github.com/nebula-client/installer/internal/shell"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -71,6 +74,10 @@ type App struct {
 	// closing is set by shutdown: after it, the runtime may already be gone and
 	// emitting an event would be pointless at best.
 	closing bool
+	// update is the description found by the last update check. Apply uses it
+	// instead of a download address handed in from the frontend, so the window
+	// can never point the installer at an arbitrary file.
+	update *selfupdate.Info
 }
 
 // NewApp constructs the application object.
@@ -390,8 +397,9 @@ func (a *App) DetectExisting() []installer.Candidate {
 }
 
 // Uninstall removes the installation in the current target folder: shortcuts,
-// the Apps & features entry and the files.
-func (a *App) Uninstall() (*installer.UninstallResult, error) {
+// the Apps & features entry and the files. keepFiles leaves the folder on disk,
+// which keeps anything the user put inside it.
+func (a *App) Uninstall(keepFiles bool) (*installer.UninstallResult, error) {
 	a.mu.Lock()
 	dir := a.state.TargetDir
 	busy := a.running
@@ -400,9 +408,10 @@ func (a *App) Uninstall() (*installer.UninstallResult, error) {
 		return nil, errors.New("an installation is already running")
 	}
 
-	a.logger.Printf("uninstall: %s", dir)
+	a.logger.Printf("uninstall: %s keepFiles=%t", dir, keepFiles)
 	res, err := installer.Uninstall(installer.UninstallOptions{
 		TargetDir:          dir,
+		KeepFiles:          keepFiles,
 		RemoveShortcuts:    true,
 		RemoveEntry:        true,
 		ScheduleSelfDelete: true,
@@ -418,6 +427,80 @@ func (a *App) Uninstall() (*installer.UninstallResult, error) {
 		res.Dir, res.ShortcutsRemoved, res.EntryRemoved, res.FilesRemoved)
 	a.refreshInstalled()
 	return res, nil
+}
+
+// UpdateCheck is what the maintenance screen shows about the installer itself.
+type UpdateCheck struct {
+	Current   string `json:"current"`
+	Latest    string `json:"latest"`
+	Available bool   `json:"available"`
+	Notes     string `json:"notes"`
+}
+
+// CheckInstallerUpdate asks the distribution server which installer it
+// publishes and whether it is newer than this one.
+func (a *App) CheckInstallerUpdate() (*UpdateCheck, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, config.ManifestTimeout)
+	defer cancel()
+
+	info, err := selfupdate.Check(ctx, a.updateClient(), config.InstallerInfoURL())
+	if err != nil {
+		a.logger.Printf("update check failed: %v", err)
+		return nil, err
+	}
+
+	a.mu.Lock()
+	a.update = info
+	a.mu.Unlock()
+
+	available := selfupdate.Newer(config.InstallerVersion, info)
+	a.logger.Printf("update check: published=%s current=%s available=%t",
+		info.Version, config.InstallerVersion, available)
+	return &UpdateCheck{
+		Current:   config.InstallerVersion,
+		Latest:    info.Version,
+		Available: available,
+		Notes:     info.Notes,
+	}, nil
+}
+
+// ApplyInstallerUpdate downloads the installer found by the last check, checks
+// its SHA-256 and starts it.
+//
+// The running executable is never replaced on disk: Windows refuses that, and a
+// half-written installer would be worse than an old one. The verified file is
+// started as a new process instead, so a failed download or a failed start
+// leaves this installation exactly as it was.
+func (a *App) ApplyInstallerUpdate() (string, error) {
+	a.mu.Lock()
+	info := a.update
+	a.mu.Unlock()
+	if info == nil {
+		return "", errors.New("no installer update has been checked yet")
+	}
+
+	ctx, cancel := context.WithTimeout(a.ctx, config.DownloadTimeout)
+	defer cancel()
+
+	dst := filepath.Join(paths.TempDir(), "NebulaInstaller-"+info.Version+".exe")
+	path, err := selfupdate.Fetch(ctx, a.updateClient(), info, dst)
+	if err != nil {
+		a.logger.Printf("update download failed: %v", err)
+		return "", err
+	}
+	a.logger.Printf("update downloaded and verified: %s", path)
+
+	if err := shell.StartDetached(path, nil, filepath.Dir(path)); err != nil {
+		a.logger.Printf("update could not be started: %v", err)
+		return "", err
+	}
+	return path, nil
+}
+
+// updateClient is used for the update check and its download: short timeouts,
+// because a check that hangs must not leave the maintenance screen waiting.
+func (a *App) updateClient() *http.Client {
+	return &http.Client{Timeout: 60 * time.Second}
 }
 
 func (a *App) refreshInstalled() {
