@@ -74,19 +74,26 @@ The interface uses one file, `frontend/dist/logo.png`:
 * installation screen — 104 px high, centred.
 
 It is drawn with `object-fit: contain`, so it is never stretched or cropped
-whatever its aspect ratio. A PNG with a transparent background looks best on the
-dark window. While `logo.png` is missing the project's `logo.svg` is shown
-instead, so the window never renders a broken image.
+whatever its aspect ratio. The file is the project's own PNG on a transparent
+background; `logo.svg` no longer exists in the repository.
 
-`wails build` also picks up two optional Windows resources:
+`wails build` reads two Windows resources, both taken from that same PNG:
 
-* `build/appicon.png` — a square 256×256 PNG (ideally the same mark on a
-  transparent background). Without it the EXE keeps the default Wails icon.
+* `build/appicon.png` — the original PNG, copied unchanged by the build.
+* `build/windows/icon.ico` — the sizes Windows asks for (16, 24, 32, 48, 64, 128,
+  256), written by `cmd/nebula-icon`. Without it the EXE keeps the default Wails
+  icon, which is why CI runs
+  `go run ./cmd/nebula-brandicon -verify-pe build/bin/NebulaInstaller.exe` after
+  the build and fails when the executable carries no icon resources.
 * `build/windows/info.json` — product name, version and copyright shown in
   Explorer's file properties.
 
-Neither is required for the installer to work. Export the mark once and commit
-the PNGs so release builds are consistent.
+Generate both before a local build:
+
+```bash
+go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
+cp frontend/dist/logo.png build/appicon.png
+```
 
 ## Code signing
 
