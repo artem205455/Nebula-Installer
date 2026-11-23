@@ -26,6 +26,7 @@ import (
 	"github.com/nebula-client/installer/internal/manifest"
 	"github.com/nebula-client/installer/internal/paths"
 	"github.com/nebula-client/installer/internal/shortcut"
+	"github.com/nebula-client/installer/internal/uninstall"
 	"github.com/nebula-client/installer/internal/verify"
 	"github.com/nebula-client/installer/internal/version"
 )
@@ -93,23 +94,31 @@ type Options struct {
 	ShortcutFn func(spec shortcut.Spec) (string, error)
 	// Now is the clock, injected for tests.
 	Now func() time.Time
+	// StartMenuFn creates the Start menu shortcut. Defaults to the platform
+	// implementation.
+	StartMenuFn func(spec shortcut.Spec) (string, error)
+	// Repair treats the run as a repair of an existing installation: the folder
+	// must already hold something that belongs to Nebula.
+	Repair bool
 	// KeepTemp leaves the staging directory behind for debugging.
 	KeepTemp bool
 }
 
 // Result describes a successful installation.
 type Result struct {
-	Version      string   `json:"version"`
-	Channel      string   `json:"channel"`
-	InstallDir   string   `json:"installDir"`
-	Entrypoint   string   `json:"entrypoint"`
-	SHA256       string   `json:"sha256"`
-	ShortcutPath string   `json:"shortcutPath"`
-	Files        int      `json:"files"`
-	Bytes        int64    `json:"bytes"`
-	Downloaded   int64    `json:"downloaded"`
-	DurationMS   int64    `json:"durationMs"`
-	Warnings     []string `json:"warnings"`
+	Version       string   `json:"version"`
+	Channel       string   `json:"channel"`
+	InstallDir    string   `json:"installDir"`
+	Entrypoint    string   `json:"entrypoint"`
+	SHA256        string   `json:"sha256"`
+	ShortcutPath  string   `json:"shortcutPath"`
+	StartMenuPath string   `json:"startMenuPath"`
+	Files         int      `json:"files"`
+	Bytes         int64    `json:"bytes"`
+	Downloaded    int64    `json:"downloaded"`
+	DurationMS    int64    `json:"durationMs"`
+	Repaired      bool     `json:"repaired"`
+	Warnings      []string `json:"warnings"`
 }
 
 // Run performs a full installation. It returns only when the installation has
@@ -162,6 +171,26 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	// Committing overwrites same-named files, so refuse a folder that already
 	// holds somebody else's data instead of quietly merging into it.
 	if err := checkTargetSafety(target, entry); err != nil {
+		return nil, err
+	}
+
+	// A repair is the same run as an install with one precondition: the folder
+	// must already hold something that belongs to Nebula, so "repair" can never
+	// quietly become "install into somebody else's folder".
+	if opt.Repair {
+		health, healthErr := Inspect(target)
+		if healthErr != nil {
+			return nil, healthErr
+		}
+		if !health.Exists || (health.Installed == nil && !health.EntrypointPresent) {
+			return nil, fmt.Errorf("%w: there is nothing to repair in %s", ErrTarget, target)
+		}
+	}
+
+	// The package is downloaded into the temp folder and then unpacked into the
+	// install folder, so both volumes need room for it. Finding out here costs
+	// one call; finding out at 99 % costs the whole download.
+	if err := ensureFreeSpace(target, m.Package.Size); err != nil {
 		return nil, err
 	}
 
@@ -314,26 +343,56 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if err := WriteMarker(target, marker); err != nil {
 		return nil, fmt.Errorf("%w: files were installed but the installation record could not be written: %v", ErrDisk, err)
 	}
+	// Apps & features is how software is removed on Windows, so the
+	// installation is recorded there. A refusal — no PowerShell, a policy —
+	// is a warning, not a failed installation.
+	if regErr := registerUninstallEntry(target, entry, m.Version, summary.Bytes); regErr != nil {
+		if !errors.Is(regErr, uninstall.ErrUnsupported) {
+			warnings = append(warnings, "the Apps & features entry was not written: "+regErr.Error())
+		}
+	}
+	// Remembering the folder is what lets smart detection find a custom
+	// location on the next run instead of installing a second copy.
+	if rememberErr := paths.RememberInstallDir(target); rememberErr != nil {
+		warnings = append(warnings, "the install folder was not remembered: "+rememberErr.Error())
+	}
 	tr.sub(StageCommit, 1, "", 0, 0, 0, 0)
 
-	// --- desktop shortcut ---------------------------------------------------
+	// --- shortcuts ----------------------------------------------------------
 	shortcutPath := ""
+	startMenuPath := ""
 	if !opt.SkipShortcut {
 		tr.stage(StageShortcut)
 		exe := filepath.Join(target, entry)
-		path, scErr := opt.ShortcutFn(shortcut.Spec{
+		// The same shortcut goes in two places: the desktop, where a player
+		// looks for it, and the Start menu, where Windows users look for a
+		// program they installed.
+		base := shortcut.Spec{
 			Name:        opt.ShortcutName,
 			TargetPath:  exe,
 			WorkingDir:  target,
 			IconPath:    exe,
 			Description: config.ProductName,
-		})
-		if scErr != nil {
+		}
+		desktop := base
+		desktop.Kind = shortcut.Desktop
+		if path, scErr := opt.ShortcutFn(desktop); scErr != nil {
 			// A shortcut is convenience, not correctness: never fail an
 			// installation because of it.
 			warnings = append(warnings, "desktop shortcut was not created: "+scErr.Error())
 		} else {
 			shortcutPath = path
+		}
+		menu := base
+		menu.Kind = shortcut.StartMenu
+		if path, scErr := opt.StartMenuFn(menu); scErr != nil {
+			// A platform without .lnk files is not a problem with the
+			// installation, so it is not reported as one.
+			if !errors.Is(scErr, shortcut.ErrUnsupported) {
+				warnings = append(warnings, "Start menu shortcut was not created: "+scErr.Error())
+			}
+		} else {
+			startMenuPath = path
 		}
 		tr.sub(StageShortcut, 1, "", 0, 0, 0, 0)
 	}
@@ -352,17 +411,19 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	opt.Progress(Progress{Stage: StageDone, Percent: 100, Message: stageLabel(StageDone)})
 
 	return &Result{
-		Version:      m.Version,
-		Channel:      m.Channel,
-		InstallDir:   target,
-		Entrypoint:   entry,
-		SHA256:       m.Package.NormalizedSHA256(),
-		ShortcutPath: shortcutPath,
-		Files:        summary.Files,
-		Bytes:        summary.Bytes,
-		Downloaded:   dl.Size,
-		DurationMS:   time.Since(started).Milliseconds(),
-		Warnings:     warnings,
+		Version:       m.Version,
+		Channel:       m.Channel,
+		InstallDir:    target,
+		Entrypoint:    entry,
+		SHA256:        m.Package.NormalizedSHA256(),
+		ShortcutPath:  shortcutPath,
+		StartMenuPath: startMenuPath,
+		Files:         summary.Files,
+		Bytes:         summary.Bytes,
+		Downloaded:    dl.Size,
+		DurationMS:    time.Since(started).Milliseconds(),
+		Repaired:      opt.Repair,
+		Warnings:      warnings,
 	}, nil
 }
 
@@ -386,6 +447,9 @@ func (o *Options) applyDefaults() {
 	}
 	if o.ShortcutFn == nil {
 		o.ShortcutFn = shortcut.Create
+	}
+	if o.StartMenuFn == nil {
+		o.StartMenuFn = shortcut.Create
 	}
 	if o.PackageKey == nil {
 		o.PackageKey = DefaultPackageKey
@@ -652,6 +716,63 @@ func isVolumeRoot(p string) bool {
 		return false
 	}
 	return filepath.Clean(p) == filepath.Clean(vol+string(os.PathSeparator))
+}
+
+// ensureFreeSpace refuses a download that cannot fit, before the user waits for
+// it. A volume that cannot be measured — a network share, a virtual drive — is
+// skipped rather than blocking an installation that would work.
+func ensureFreeSpace(target string, packageSize int64) error {
+	if packageSize <= 0 {
+		return nil
+	}
+	need := uint64(packageSize) + uint64(config.FreeSpaceMargin)
+	for _, dir := range []string{target, paths.TempDir()} {
+		free, _, err := paths.FreeSpace(dir)
+		if err != nil {
+			continue
+		}
+		if free < need {
+			return fmt.Errorf("%w: %s has %s free, the installation needs about %s",
+				ErrDisk, dir, humanBytes(free), humanBytes(need))
+		}
+	}
+	return nil
+}
+
+// humanBytes renders a byte count the way the sentence around it reads.
+func humanBytes(n uint64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := uint64(unit), 0
+	for n/div >= unit && exp < 3 {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGT"[exp])
+}
+
+// registerUninstallEntry writes the record Windows shows in Apps & features.
+// The command points back at this executable, which handles the uninstall flag
+// itself, so no second binary has to ship.
+func registerUninstallEntry(target, entry, version string, size int64) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return uninstall.Register(uninstall.Info{
+		Key:             config.UninstallKey,
+		DisplayName:     config.ProductName + " Client",
+		DisplayVersion:  version,
+		Publisher:       config.Publisher,
+		InstallLocation: target,
+		DisplayIcon:     filepath.Join(target, entry),
+		UninstallString: `"` + exe + `" ` + config.UninstallFlag + ` --dir="` + target + `"`,
+		EstimatedKB:     size / 1024,
+		NoModify:        true,
+		NoRepair:        true,
+	})
 }
 
 // Release is the public description of the published build, returned by Check.

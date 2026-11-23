@@ -10,7 +10,7 @@ import (
 	"unicode/utf16"
 )
 
-// create writes a .lnk on the current user's desktop.
+// create writes a .lnk into the folder the spec names.
 //
 // It shells out to Windows PowerShell's WScript.Shell COM object instead of
 // hand-writing the Shell Link binary format: no cgo, no extra dependency, and
@@ -19,7 +19,80 @@ func create(spec Spec) (string, error) {
 	if err := spec.validate(); err != nil {
 		return "", err
 	}
-	script := buildScript(spec)
+	text, err := runPowerShell(buildScript(spec))
+	if err != nil {
+		return "", fmt.Errorf("create shortcut: %v: %s", err, strings.TrimSpace(text))
+	}
+	path := lastLine(text)
+	if path == "" || !strings.HasSuffix(strings.ToLower(path), ".lnk") {
+		return "", fmt.Errorf("create shortcut: unexpected output %q", strings.TrimSpace(text))
+	}
+	return path, nil
+}
+
+// Create is the platform entry point used by the installer.
+var Create = create
+
+// remove deletes the shortcut this spec describes. On the Start menu it also
+// removes the group folder once nothing is left in it.
+func remove(spec Spec) (string, error) {
+	if err := spec.validate(); err != nil {
+		return "", err
+	}
+	text, err := runPowerShell(buildRemoveScript(spec))
+	if err != nil {
+		return "", fmt.Errorf("remove shortcut: %v: %s", err, strings.TrimSpace(text))
+	}
+	return strings.TrimSpace(text), nil
+}
+
+// Remove is the platform entry point used by the uninstaller.
+var Remove = remove
+
+func buildScript(spec Spec) string {
+	var b strings.Builder
+	b.WriteString("$ErrorActionPreference = 'Stop'\n")
+	b.WriteString(spec.FolderScript() + "\n")
+	b.WriteString("if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }\n")
+	fmt.Fprintf(&b, "$path = Join-Path $dir %s\n", quotePS(spec.Name+".lnk"))
+	b.WriteString("$shell = New-Object -ComObject WScript.Shell\n")
+	b.WriteString("$sc = $shell.CreateShortcut($path)\n")
+	fmt.Fprintf(&b, "$sc.TargetPath = %s\n", quotePS(spec.TargetPath))
+	if spec.Arguments != "" {
+		fmt.Fprintf(&b, "$sc.Arguments = %s\n", quotePS(spec.Arguments))
+	}
+	if spec.WorkingDir != "" {
+		fmt.Fprintf(&b, "$sc.WorkingDirectory = %s\n", quotePS(spec.WorkingDir))
+	}
+	if spec.IconPath != "" {
+		fmt.Fprintf(&b, "$sc.IconLocation = %s\n", quotePS(spec.IconPath+",0"))
+	}
+	if spec.Description != "" {
+		fmt.Fprintf(&b, "$sc.Description = %s\n", quotePS(spec.Description))
+	}
+	b.WriteString("$sc.WindowStyle = 1\n")
+	b.WriteString("$sc.Save()\n")
+	b.WriteString("Write-Output $path\n")
+	return b.String()
+}
+
+func buildRemoveScript(spec Spec) string {
+	var b strings.Builder
+	b.WriteString("$ErrorActionPreference = 'SilentlyContinue'\n")
+	b.WriteString(spec.FolderScript() + "\n")
+	fmt.Fprintf(&b, "$path = Join-Path $dir %s\n", quotePS(spec.Name+".lnk"))
+	b.WriteString("if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }\n")
+	if spec.Kind == StartMenu {
+		b.WriteString("if (Test-Path -LiteralPath $dir) { if (-not (Get-ChildItem -LiteralPath $dir -Force)) { Remove-Item -LiteralPath $dir -Force } }\n")
+	}
+	b.WriteString("Write-Output $path\n")
+	return b.String()
+}
+
+// runPowerShell runs a script through -EncodedCommand, which expects base64 of
+// UTF-16LE text. Using it avoids every quoting problem an inline -Command would
+// introduce in a path with spaces or quotes.
+func runPowerShell(script string) (string, error) {
 	cmd := exec.Command(
 		"powershell.exe",
 		"-NoProfile",
@@ -28,53 +101,11 @@ func create(spec Spec) (string, error) {
 		"-EncodedCommand", encodeCommand(script),
 	)
 	out, err := cmd.CombinedOutput()
-	text := string(out)
-	if err != nil {
-		return "", fmt.Errorf("create desktop shortcut: %v: %s", err, strings.TrimSpace(text))
-	}
-	path := lastLine(text)
-	if path == "" || !strings.HasSuffix(strings.ToLower(path), ".lnk") {
-		return "", fmt.Errorf("create desktop shortcut: unexpected output %q", strings.TrimSpace(text))
-	}
-	return path, nil
-}
-
-// Create is the platform entry point used by the installer.
-var Create = create
-
-func buildScript(spec Spec) string {
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-	var b strings.Builder
-	b.WriteString("$ErrorActionPreference = 'Stop'\n")
-	// [Environment]::GetFolderPath resolves the redirected desktop of a
-	// OneDrive profile, which a hardcoded %USERPROFILE%\Desktop does not.
-	b.WriteString("$desktop = [Environment]::GetFolderPath('Desktop')\n")
-	fmt.Fprintf(&b, "$path = Join-Path $desktop %s\n", quote(spec.Name+".lnk"))
-	b.WriteString("if (-not (Test-Path -LiteralPath $desktop)) { New-Item -ItemType Directory -Path $desktop | Out-Null }\n")
-	b.WriteString("$shell = New-Object -ComObject WScript.Shell\n")
-	b.WriteString("$sc = $shell.CreateShortcut($path)\n")
-	fmt.Fprintf(&b, "$sc.TargetPath = %s\n", quote(spec.TargetPath))
-	if spec.Arguments != "" {
-		fmt.Fprintf(&b, "$sc.Arguments = %s\n", quote(spec.Arguments))
-	}
-	if spec.WorkingDir != "" {
-		fmt.Fprintf(&b, "$sc.WorkingDirectory = %s\n", quote(spec.WorkingDir))
-	}
-	if spec.IconPath != "" {
-		fmt.Fprintf(&b, "$sc.IconLocation = %s\n", quote(spec.IconPath+",0"))
-	}
-	if spec.Description != "" {
-		fmt.Fprintf(&b, "$sc.Description = %s\n", quote(spec.Description))
-	}
-	b.WriteString("$sc.WindowStyle = 1\n")
-	b.WriteString("$sc.Save()\n")
-	b.WriteString("Write-Output $path\n")
-	return b.String()
+	return string(out), err
 }
 
 // encodeCommand renders a script for powershell.exe -EncodedCommand, which
-// expects base64 of UTF-16LE text. Using it avoids every quoting problem an
-// inline -Command would introduce in a path with spaces or quotes.
+// expects base64 of UTF-16LE text.
 func encodeCommand(script string) string {
 	units := utf16.Encode([]rune(script))
 	buf := make([]byte, len(units)*2)

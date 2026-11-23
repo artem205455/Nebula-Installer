@@ -6,6 +6,7 @@ package main
 import (
 	"embed"
 	"log"
+	"os"
 
 	"github.com/nebula-client/installer/internal/config"
 	"github.com/wailsapp/wails/v2"
@@ -21,6 +22,12 @@ import (
 var assets embed.FS
 
 func main() {
+	// Windows starts the same executable from the Apps & features entry; there
+	// is no second uninstaller binary to ship, and no window to open.
+	if len(os.Args) > 1 && os.Args[1] == config.UninstallFlag {
+		os.Exit(runUninstallMode(os.Args[2:]))
+	}
+
 	app := NewApp()
 
 	err := wails.Run(&options.App{

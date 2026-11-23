@@ -30,8 +30,19 @@ const (
 
 	// DefaultEntrypoint is the launcher executable inside the package.
 	DefaultEntrypoint = "Nebula.exe"
-	// ShortcutName is the file name (without .lnk) of the desktop shortcut.
+	// ShortcutName is the file name (without .lnk) of the desktop shortcut and
+	// the name of the Start menu group folder.
 	ShortcutName = "Nebula"
+
+	// UninstallKey is the subkey written under the per-user Uninstall key, so
+	// the installation appears in Windows' Apps & features.
+	UninstallKey = "Nebula"
+	// UninstallFlag makes the installer remove an installation instead of
+	// installing one. Windows starts it from the Apps & features entry.
+	UninstallFlag = "--uninstall"
+	// FreeSpaceMargin is the room that must stay free beyond the package on
+	// both the install folder and the temp folder before a download starts.
+	FreeSpaceMargin int64 = 128 << 20
 
 	// MarkerDir holds installer owned metadata inside the install folder.
 	MarkerDir = ".nebula"

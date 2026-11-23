@@ -47,6 +47,9 @@ type State struct {
 type StartOptions struct {
 	TargetDir    string `json:"targetDir"`
 	SkipShortcut bool   `json:"skipShortcut"`
+	// Repair reinstalls over the existing installation instead of replacing it
+	// with a fresh one; the folder must already hold Nebula.
+	Repair bool `json:"repair"`
 }
 
 // ErrorPayload is emitted when an installation fails.
@@ -240,6 +243,7 @@ func (a *App) Start(opts StartOptions) (State, error) {
 		TargetDir:    target,
 		ManifestURL:  config.ManifestURL,
 		SkipShortcut: opts.SkipShortcut,
+		Repair:       opts.Repair,
 		Progress: func(p installer.Progress) {
 			a.emit(eventProgress, p)
 		},
@@ -367,6 +371,53 @@ func (a *App) QuitApp() {
 // Version returns the installer version, for the UI footer.
 func (a *App) Version() string {
 	return config.InstallerVersion
+}
+
+// Health inspects the installation in the current target folder without
+// changing anything, so the UI can offer a repair instead of a reinstall.
+func (a *App) Health() (*installer.Health, error) {
+	a.mu.Lock()
+	dir := a.state.TargetDir
+	a.mu.Unlock()
+	return installer.Inspect(dir)
+}
+
+// DetectExisting lists the folders Nebula may already be installed in, most
+// useful first, so the welcome screen can offer an update instead of a second
+// installation somewhere else.
+func (a *App) DetectExisting() []installer.Candidate {
+	return installer.DetectExisting()
+}
+
+// Uninstall removes the installation in the current target folder: shortcuts,
+// the Apps & features entry and the files.
+func (a *App) Uninstall() (*installer.UninstallResult, error) {
+	a.mu.Lock()
+	dir := a.state.TargetDir
+	busy := a.running
+	a.mu.Unlock()
+	if busy {
+		return nil, errors.New("an installation is already running")
+	}
+
+	a.logger.Printf("uninstall: %s", dir)
+	res, err := installer.Uninstall(installer.UninstallOptions{
+		TargetDir:          dir,
+		RemoveShortcuts:    true,
+		RemoveEntry:        true,
+		ScheduleSelfDelete: true,
+	})
+	if err != nil {
+		a.logger.Printf("uninstall failed: %v", err)
+		return nil, err
+	}
+	for _, w := range res.Warnings {
+		a.logger.Printf("uninstall warning: %s", w)
+	}
+	a.logger.Printf("uninstall ok: dir=%s shortcuts=%d entry=%t files=%t",
+		res.Dir, res.ShortcutsRemoved, res.EntryRemoved, res.FilesRemoved)
+	a.refreshInstalled()
+	return res, nil
 }
 
 func (a *App) refreshInstalled() {
