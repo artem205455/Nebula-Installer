@@ -42,19 +42,68 @@ Five screens, nothing else:
 | Install folder selection, created on demand | `app.go`, `internal/paths` |
 | Folder preflight (path, creation, write access) before the download | `internal/installer`, `app.go` |
 | Download of the stable release with real progress | `internal/download` |
+| Resumed downloads (`Range`, `ETag`, `Last-Modified`) | `internal/download` |
 | SHA-256 verification of the downloaded bytes | `internal/verify`, `internal/installer` |
 | Ed25519 signature verification of the manifest | `internal/manifest`, `internal/keys`, `internal/verify` |
 | Safe extraction (traversal, devices, symlinks, bombs) | `internal/archive` |
 | Network error handling with bounded retries | `internal/download` |
+| Free space checked on both volumes before the download | `internal/paths`, `internal/installer` |
 | Temp file cleanup, including leftovers from a crash | `internal/installer`, `internal/paths` |
-| Desktop shortcut | `internal/shortcut` |
-| Reinstall / repair over an existing installation | `internal/installer` |
+| Desktop **and** Start menu shortcuts | `internal/shortcut`, `internal/installer` |
+| Smart detection of an existing installation | `internal/installer`, `internal/paths` |
+| Inspection, diagnostics and repair | `internal/installer` |
+| Removal, the Apps & features entry, deferred self-deletion | `internal/installer`, `internal/uninstall` |
+| Installer self-update with a verified download | `internal/selfupdate`, `internal/releaseserve` |
+| The Windows icon, generated from the mark and verified inside the EXE | `cmd/nebula-brandicon`, `internal/brandicon` |
 | Optional AES-256-GCM sealed packages | `internal/cryptogcm` |
 | Release packing, signing and verification tool | `cmd/nebula-release`, `internal/pack` |
 | CI and release pipeline | `.github/workflows/` |
 
 Nothing in the UI thread blocks: `Start` returns immediately and the work runs in
 a goroutine that talks to the frontend through Wails events.
+
+## Maintaining an installation
+
+The welcome screen has an **Installation** button that opens the maintenance
+screen. Everything there calls the same backend the installation does; there is
+no button without a handler.
+
+| Action | What it does |
+| --- | --- |
+| Detection | `installer.DetectExisting` lists the folder a previous run recorded, the default one and `Program Files`, and ranks them: a launchable installation first, then a folder that only has a record, then folders that were merely considered. |
+| Diagnostics | `installer.Inspect` reports what is wrong — a missing launcher, fewer files than the record names, another channel, no write access — together with the folder, the version, the file counts and the free space. It never fails because of what it finds: that state is what repair is for. |
+| Repair | `installer.Repair` runs the installation again with one precondition: the folder must already hold something that belongs to Nebula. Progress, cancellation and errors are the installation's own. |
+| Remove | `installer.Uninstall` deletes the shortcuts, the Apps & features entry and the files, and refuses a folder with no trace of Nebula so a mistyped path cannot empty a drive. The dialog offers to keep the installation files; the launcher's settings live outside that folder and are never touched either way. |
+| Installer update | `selfupdate.Check` reads `/installer/stable/installer-info.json` from the distribution server; the update button downloads the published installer, verifies its SHA-256 and starts it. |
+
+The installer never replaces its own running executable: Windows refuses that,
+and a half-written installer is worse than an old one. The verified file is
+started as a new process, so a failed download or a failed start leaves the
+existing installation untouched. A partial download resumes where it stopped,
+because the downloader keeps `<file>.part` next to its ETag and `Last-Modified`.
+
+`--uninstall` performs the same removal without a window. That is the command the
+Apps & features entry points at, which is why no second uninstaller binary has to
+ship; when a file inside the folder cannot be deleted (the running installer was
+copied there), a hidden helper waits for this process to exit and finishes the
+job.
+
+## The icon in the executable
+
+`frontend/dist/logo.svg` is the mark, and it is the only source of the artwork.
+`cmd/nebula-brandicon` rasterises that file — its geometry, colours and
+transparency, not a redrawn copy — into:
+
+* `build/appicon.png`, the Wails application icon;
+* `build/windows/icon.ico` with 16, 24, 32, 48, 64, 128 and 256 px frames, which
+  is where `wails build` picks up the Windows icon used by the EXE, Explorer, the
+  taskbar, the window title and every shortcut.
+
+CI generates both before the build, and after the build runs
+`go run ./cmd/nebula-brandicon -verify-pe build/bin/NebulaInstaller.exe`. That
+command parses the PE resource directory and fails unless the executable carries
+an icon group and its images, so a build that only shows the mark inside the
+window cannot pass. The release workflow does the same before publishing.
 
 ## The three repositories
 
@@ -105,7 +154,7 @@ These are integration points, deliberately isolated:
 ├── wails.json                   Wails project config (no Node build step)
 ├── frontend/dist/               Hand written HTML/CSS/JS, embedded as is
 │   ├── index.html               Splash, welcome, settings, installing, done, error
-│   ├── styles.css               Dark surface, the mark's violet accent (#8B5CF6)
+│   ├── styles.css               Dark graphite surface, the site's blue accents
 │   ├── app.js                   Bindings, events, i18n (ru/en), design mock
 │   └── logo.svg                 The Nebula mark, byte for byte the project's own
 ├── internal/
@@ -141,8 +190,13 @@ go mod tidy
 
 go test ./internal/... ./cmd/...   # unit + integration tests, no network needed
 wails dev                          # live development window
+
+# The EXE icon comes from the mark; wails build reads it from build/.
+go run ./cmd/nebula-brandicon -svg frontend/dist/logo.svg -out-dir build
 wails build -platform windows/amd64
-# -> build/bin/NebulaInstaller.exe
+# -> build/bin/NebulaInstaller.exe, with the Nebula icon inside the PE
+
+go run ./cmd/nebula-brandicon -verify-pe build/bin/NebulaInstaller.exe
 ```
 
 The root package is the Wails GUI itself, so it is compiled on Windows (or on

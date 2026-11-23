@@ -22,6 +22,10 @@ type TargetReport struct {
 	// Installed describes an existing Nebula installation in that folder, if
 	// there is one, so the UI can say "updating" instead of "installing".
 	Installed *Marker `json:"installed"`
+	// FreeBytes and TotalBytes describe the volume the folder lives on, so the
+	// settings screen can warn before a large download runs out of room at 99 %.
+	FreeBytes  uint64 `json:"freeBytes"`
+	TotalBytes uint64 `json:"totalBytes"`
 }
 
 // CheckTarget resolves and probes an install folder without downloading
@@ -55,6 +59,14 @@ func CheckTarget(dir string) (*TargetReport, error) {
 		return nil, fmt.Errorf("%w: %s: %v", ErrTarget, resolved, err)
 	}
 	report.Writable = true
+
+	// A volume that cannot be measured — a network share, a virtual drive — is
+	// not a reason to block the screen, so the numbers stay zero and the check
+	// before the download is skipped for that folder.
+	if free, total, fsErr := paths.FreeSpace(resolved); fsErr == nil {
+		report.FreeBytes = free
+		report.TotalBytes = total
+	}
 
 	// A corrupt record is not a reason to block the screen: Run reports it when
 	// it actually installs.

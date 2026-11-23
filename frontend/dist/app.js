@@ -27,6 +27,38 @@
       back: "Назад",
       done: "Готово",
       play: "Играть",
+      manage: "Установка",
+      manageTitle: "Обслуживание установки",
+      detected: "Найдена установка {v}",
+      detectedNone: "Установка не найдена.",
+      installVersion: "версия {v}",
+      noRecord: "файлы на месте, записи нет",
+      notInstalled: "не установлено",
+      diagnostics: "Диагностика",
+      repair: "Восстановить",
+      remove: "Удалить Nebula",
+      removeConfirm: "Удалить",
+      removeWarning:
+        "Файлы, ярлыки и запись в «Приложениях» будут удалены. Действие необратимо.",
+      keepSettings: "Сохранить файлы установки",
+      repaired: "Восстановлено: {v}",
+      healthy: "Проблем не найдено.",
+      problems: "Проблем: {n}",
+      checking: "Проверяем…",
+      repairing: "Восстановление…",
+      removeProgress: "Удаляем…",
+      removeDone: "Удалено: {dir}",
+      removeKeep: "Файлы сохранены, ярлыки и запись удалены.",
+      pathLabel: "Папка",
+      launcher: "Лаунчер",
+      files: "Файлы",
+      freeSpace: "Свободно",
+      updateInstaller: "Обновить установщик",
+      updateApply: "Скачать и запустить",
+      upToDate: "Установщик последней версии: {v}.",
+      updateAvailable: "Доступен установщик {v}, сейчас {cur}.",
+      updateStarted: "Новый установщик запущен: {p}",
+      downloading: "Загружаем…",
       welcomeLead:
         "Установит Nebula Launcher: Java 8, Minecraft 1.8.9 и клиент лаунчер подготовит сам.",
       installed: "Уже установлено: {v}. Установка обновит файлы.",
@@ -58,6 +90,38 @@
       back: "Back",
       done: "Done",
       play: "Play",
+      manage: "Installation",
+      manageTitle: "Maintain the installation",
+      detected: "Found version {v}",
+      detectedNone: "Nebula is not installed.",
+      installVersion: "version {v}",
+      noRecord: "files present, no record",
+      notInstalled: "not installed",
+      diagnostics: "Diagnostics",
+      repair: "Repair",
+      remove: "Remove Nebula",
+      removeConfirm: "Remove",
+      removeWarning:
+        "The files, the shortcuts and the Apps & features entry will be deleted. This cannot be undone.",
+      keepSettings: "Keep the installation files",
+      repaired: "Repaired: {v}",
+      healthy: "No problems found.",
+      problems: "Problems: {n}",
+      checking: "Checking…",
+      repairing: "Repairing…",
+      removeProgress: "Removing…",
+      removeDone: "Removed: {dir}",
+      removeKeep: "The files were kept; shortcuts and the entry were removed.",
+      pathLabel: "Folder",
+      launcher: "Launcher",
+      files: "Files",
+      freeSpace: "Free",
+      updateInstaller: "Update the installer",
+      updateApply: "Download and start",
+      upToDate: "The installer is up to date ({v}).",
+      updateAvailable: "Installer {v} is published, this is {cur}.",
+      updateStarted: "The new installer was started: {p}",
+      downloading: "Downloading…",
       welcomeLead:
         "Installs Nebula Launcher. The launcher provides Java 8, Minecraft 1.8.9 and the client itself.",
       installed: "Version {v} is already installed. Installing again updates the files.",
@@ -143,6 +207,8 @@
     busy: false,
     canLaunch: false,
     percent: 0,
+    repairing: false,
+    health: null,
   };
 
   const $ = (selector) => document.querySelector(selector);
@@ -166,6 +232,27 @@
     errorDetail: $("#error-detail"),
     retry: $("#retry"),
     logs: $("#open-logs"),
+    toManage: $("#to-manage"),
+    manageSummary: $("#manage-summary"),
+    detectList: $("#detect-list"),
+    manageStatus: $("#manage-status"),
+    manageBack: $("#manage-back"),
+    manageClose: $("#manage-close"),
+    btnDiagnostics: $("#btn-diagnostics"),
+    btnRepair: $("#btn-repair"),
+    btnRemove: $("#btn-remove"),
+    btnUpdate: $("#btn-update"),
+    updateStatus: $("#update-status"),
+    updateApply: $("#update-apply"),
+    removeConfirm: $("#remove-confirm"),
+    removeWarning: $("#remove-warning"),
+    removeYes: $("#remove-yes"),
+    removeNo: $("#remove-no"),
+    keepSettings: $("#keep-settings"),
+    diagSummary: $("#diag-summary"),
+    diagList: $("#diag-list"),
+    diagBack: $("#diag-back"),
+    diagLogs: $("#diag-logs"),
   };
 
   /* ---------- rendering ---------- */
@@ -240,8 +327,14 @@
     el.bar.classList.remove("moving");
     el.stage.textContent = "";
     if (el.doneDetail) {
-      el.doneDetail.textContent = res && res.version ? "v" + res.version : "";
+      el.doneDetail.textContent = res && res.repaired
+        ? fmt(T.repaired, { v: res.version })
+        : res && res.version
+          ? "v" + res.version
+          : "";
     }
+    state.repairing = false;
+    if (res && res.version) state.installed = { version: res.version };
     updateDoneActions();
     show("done");
   }
@@ -344,6 +437,222 @@
     renderInstalled();
   }
 
+  /* ---------- maintenance ---------- */
+
+  // Everything below calls a real backend method. Nothing is drawn as a button
+  // that has no handler, and no state is invented: the detected folders, the
+  // health report and the removal result all come from Go.
+
+  function setManageStatus(text, warn) {
+    if (!el.manageStatus) return;
+    el.manageStatus.textContent = text || "";
+    el.manageStatus.classList.toggle("warn", !!warn);
+  }
+
+  function formatBytes(n) {
+    const value = Number(n);
+    if (!Number.isFinite(value) || value <= 0) return "";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0;
+    let v = value;
+    while (v >= 1024 && i < units.length - 1) {
+      v /= 1024;
+      i += 1;
+    }
+    return (i === 0 ? String(v) : v.toFixed(1)) + " " + units[i];
+  }
+
+  function renderCandidates(candidates) {
+    if (!el.detectList) return;
+    el.detectList.textContent = "";
+    (candidates || []).forEach((candidate) => {
+      const item = document.createElement("div");
+      item.className = "list-item" + (candidate.entrypointPresent ? " usable" : "");
+      const path = document.createElement("span");
+      path.className = "item-path";
+      path.textContent = candidate.path;
+      const meta = document.createElement("span");
+      meta.className = "item-meta";
+      if (candidate.installed && candidate.installed.version) {
+        meta.textContent = fmt(T.installVersion, { v: candidate.installed.version });
+      } else {
+        meta.textContent = candidate.entrypointPresent ? T.noRecord : T.notInstalled;
+      }
+      item.append(path, meta);
+      el.detectList.append(item);
+    });
+  }
+
+  function renderManageSummary() {
+    const installed = state.installed;
+    if (el.manageSummary) {
+      el.manageSummary.textContent =
+        installed && installed.version
+          ? fmt(T.detected, { v: installed.version })
+          : T.detectedNone;
+      el.manageSummary.title = state.target || "";
+    }
+    const present = !!(state.health && state.health.exists);
+    if (el.btnDiagnostics) el.btnDiagnostics.disabled = !present;
+    if (el.btnRepair) el.btnRepair.disabled = !present;
+    if (el.btnRemove) el.btnRemove.disabled = !present;
+  }
+
+  // Detection asks the backend which folders look like an installation, then
+  // inspects the one it would use. A machine with nothing installed is a normal
+  // answer, not an error.
+  async function refreshManage() {
+    setManageStatus(T.checking);
+    el.updateApply && (el.updateApply.hidden = true);
+    if (el.removeConfirm) el.removeConfirm.hidden = true;
+    try {
+      const candidates = await call("DetectExisting");
+      renderCandidates(candidates);
+      const usable = (candidates || []).find((candidate) => candidate.entrypointPresent);
+      if (usable) {
+        state.target = usable.path;
+        state.installed = usable.installed || state.installed;
+        try {
+          await call("SetTargetDir", usable.path);
+        } catch (err) {
+          // The inspection below reports what is wrong with the folder.
+        }
+      }
+      state.health = await call("Health").catch(() => null);
+      if (!state.installed && state.health && state.health.installed) {
+        state.installed = state.health.installed;
+      }
+      if (!state.target && state.health) state.target = state.health.path || "";
+      renderManageSummary();
+      setManageStatus("");
+      return { candidates, health: state.health };
+    } catch (err) {
+      renderManageSummary();
+      setManageStatus(String(err), true);
+      return null;
+    }
+  }
+
+  async function openDiagnostics() {
+    show("diagnostics");
+    el.diagList.textContent = "";
+    el.diagSummary.textContent = T.checking;
+    try {
+      const health = await call("Health");
+      state.health = health;
+      const problems = (health && health.problems) || [];
+      el.diagSummary.textContent = problems.length
+        ? fmt(T.problems, { n: problems.length })
+        : T.healthy;
+      problems.forEach((problem) => {
+        const item = document.createElement("li");
+        item.className = "problem";
+        item.textContent = problem;
+        el.diagList.append(item);
+      });
+      const facts = [
+        [T.pathLabel, health && health.path],
+        [T.installVersion, health && health.installed && health.installed.version],
+        [T.launcher, health && health.entrypoint],
+        [T.files, health && health.filesOnDisk + " / " + health.filesRecorded],
+        [T.freeSpace, health && formatBytes(health.freeBytes)],
+      ];
+      facts.forEach((pair) => {
+        if (!pair[1]) return;
+        const item = document.createElement("li");
+        item.className = "fact";
+        item.textContent = pair[0] + ": " + pair[1];
+        el.diagList.append(item);
+      });
+    } catch (err) {
+      el.diagSummary.textContent = String(err);
+    }
+  }
+
+  // Repair is the installation run with the repair flag: the same events, the
+  // same progress bar, the same cancel button.
+  async function startRepair() {
+    if (state.busy) return;
+    state.busy = true;
+    state.repairing = true;
+    resetProgress();
+    el.cancel.disabled = false;
+    el.cancel.textContent = T.cancel;
+    el.stage.textContent = T.repairing;
+    show("install");
+    try {
+      await call("Start", {
+        targetDir: state.target,
+        repair: true,
+        skipShortcut: !el.shortcut.checked,
+      });
+    } catch (err) {
+      state.repairing = false;
+      showError({ code: "target", message: String(err) });
+    }
+  }
+
+  async function runUninstall() {
+    if (state.busy) return;
+    state.busy = true;
+    if (el.removeYes) el.removeYes.disabled = true;
+    setManageStatus(T.removeProgress);
+    try {
+      const keepFiles = !!(el.keepSettings && el.keepSettings.checked);
+      const result = await call("Uninstall", keepFiles);
+      state.installed = null;
+      state.health = null;
+      if (el.removeConfirm) el.removeConfirm.hidden = true;
+      const done = result && result.filesRemoved;
+      setManageStatus(done ? fmt(T.removeDone, { dir: result.dir }) : T.removeKeep);
+      await refreshManage();
+    } catch (err) {
+      setManageStatus(String(err), true);
+    } finally {
+      state.busy = false;
+      if (el.removeYes) el.removeYes.disabled = false;
+    }
+  }
+
+  async function checkInstallerUpdate() {
+    if (el.updateApply) el.updateApply.hidden = true;
+    if (el.updateStatus) el.updateStatus.textContent = "";
+    setManageStatus(T.checking);
+    try {
+      const update = await call("CheckInstallerUpdate");
+      if (!update) {
+        setManageStatus(T.errors.unknown, true);
+        return;
+      }
+      if (update.available) {
+        el.updateStatus.textContent = fmt(T.updateAvailable, {
+          v: update.latest,
+          cur: update.current,
+        });
+        el.updateApply.hidden = false;
+      } else {
+        el.updateStatus.textContent = fmt(T.upToDate, { v: update.current });
+      }
+      setManageStatus("");
+    } catch (err) {
+      setManageStatus(String(err), true);
+    }
+  }
+
+  async function applyInstallerUpdate() {
+    if (el.updateApply) el.updateApply.disabled = true;
+    setManageStatus(T.downloading);
+    try {
+      const path = await call("ApplyInstallerUpdate");
+      setManageStatus(fmt(T.updateStarted, { p: path }));
+      if (el.updateApply) el.updateApply.hidden = true;
+    } catch (err) {
+      setManageStatus(String(err), true);
+    } finally {
+      if (el.updateApply) el.updateApply.disabled = false;
+    }
+  }
+
   /* ---------- wiring ---------- */
 
   function wire() {
@@ -386,6 +695,34 @@
           });
       });
     }
+    if (el.toManage) {
+      el.toManage.addEventListener("click", () => {
+        show("manage");
+        refreshManage();
+      });
+    }
+    if (el.manageBack) el.manageBack.addEventListener("click", () => show("welcome"));
+    if (el.manageClose) el.manageClose.addEventListener("click", () => call("QuitApp"));
+    if (el.btnDiagnostics) el.btnDiagnostics.addEventListener("click", openDiagnostics);
+    if (el.diagBack) {
+      el.diagBack.addEventListener("click", () => {
+        show("manage");
+        refreshManage();
+      });
+    }
+    if (el.diagLogs) el.diagLogs.addEventListener("click", () => call("OpenLogFolder").catch(() => {}));
+    if (el.btnRepair) el.btnRepair.addEventListener("click", startRepair);
+    if (el.btnRemove) {
+      el.btnRemove.addEventListener("click", () => {
+        el.removeWarning.textContent = T.removeWarning;
+        el.removeConfirm.hidden = false;
+      });
+    }
+    if (el.removeNo) el.removeNo.addEventListener("click", () => (el.removeConfirm.hidden = true));
+    if (el.removeYes) el.removeYes.addEventListener("click", runUninstall);
+    if (el.btnUpdate) el.btnUpdate.addEventListener("click", checkInstallerUpdate);
+    if (el.updateApply) el.updateApply.addEventListener("click", applyInstallerUpdate);
+
     $("#close-done").addEventListener("click", () => call("QuitApp"));
     $("#close-error").addEventListener("click", () => call("QuitApp"));
     $("#btn-close").addEventListener("click", () => call("QuitApp"));
@@ -524,9 +861,46 @@
         mock.timer = null;
         emit("install:cancelled", null);
         return Promise.resolve();
+      case "DetectExisting":
+        return Promise.resolve(mockCandidates());
+      case "Health":
+        return Promise.resolve(mockHealth());
+      case "CheckInstallerUpdate":
+        return Promise.resolve({ current: "1.0.0", latest: "1.1.0", available: true, notes: "" });
+      case "ApplyInstallerUpdate":
+        return Promise.resolve("C:\\Temp\\NebulaInstaller-1.1.0.exe");
+      case "Uninstall":
+        mock.installed = null;
+        return Promise.resolve({ dir: mock.dir, filesRemoved: !args[0], shortcutsRemoved: 2 });
       default:
         return Promise.resolve(null);
     }
+  }
+
+  function mockCandidates() {
+    return [
+      {
+        path: mock.dir,
+        source: "default",
+        installed: mock.installed,
+        entrypointPresent: !!mock.installed,
+      },
+    ];
+  }
+
+  function mockHealth() {
+    return {
+      path: mock.dir,
+      exists: true,
+      installed: mock.installed,
+      entrypoint: mock.dir + "\\Nebula.exe",
+      entrypointPresent: !!mock.installed,
+      writable: true,
+      filesOnDisk: 1284,
+      filesRecorded: 1284,
+      freeBytes: 214748364800,
+      problems: mock.installed ? [] : ["there is no Nebula installation in this folder"],
+    };
   }
 
   function mockStart() {

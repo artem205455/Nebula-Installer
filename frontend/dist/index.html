@@ -12,7 +12,8 @@
     <div class="app">
       <header class="titlebar">
         <div class="brand">
-          <img class="logo logo-sm" src="logo.svg" alt="Nebula" draggable="false" />
+          <img class="logo logo-sm" src="logo.png" alt="Nebula" draggable="false"
+               onerror="this.onerror=null;this.src='logo.svg'" />
           <span class="brand-name">Nebula</span>
         </div>
         <div class="window-buttons">
@@ -31,7 +32,8 @@
              to the welcome screen. It reports no progress, because none exists. -->
         <section class="screen boot" data-screen="boot">
           <div class="grow"></div>
-          <img class="logo logo-splash" src="logo.svg" alt="Nebula" draggable="false" />
+          <img class="logo logo-splash" src="logo.png" alt="Nebula" draggable="false"
+               onerror="this.onerror=null;this.src='logo.svg'" />
           <div class="grow"></div>
         </section>
 
@@ -44,6 +46,7 @@
           </p>
           <div class="grow"></div>
           <footer class="actions">
+            <button id="to-manage" class="btn ghost" type="button" data-i18n="manage">Установка</button>
             <button id="to-settings" class="btn primary" type="button" data-i18n="next">Далее</button>
           </footer>
         </section>
@@ -71,7 +74,8 @@
 
         <section class="screen install" data-screen="install" hidden>
           <div class="grow"></div>
-          <img class="logo logo-lg" src="logo.svg" alt="Nebula" draggable="false" />
+          <img class="logo logo-lg" src="logo.png" alt="Nebula" draggable="false"
+               onerror="this.onerror=null;this.src='logo.svg'" />
           <div class="progress">
             <p class="stage-text" id="stage"></p>
             <div class="bar"><div class="bar-fill" id="bar"></div></div>
@@ -105,6 +109,50 @@
             <button id="open-logs" class="btn ghost" type="button" data-i18n="logs">Логи</button>
             <button id="retry" class="btn ghost" type="button" data-i18n="back">Назад</button>
             <button id="close-error" class="btn primary" type="button" data-i18n="close">Закрыть</button>
+          </footer>
+        </section>
+        <!-- Maintenance. Every control here calls a real backend method: the
+             detected installations, the health report, the repair run, the
+             removal and the installer update all come from Go. -->
+        <section class="screen manage" data-screen="manage" hidden>
+          <h2 class="screen-title" data-i18n="manageTitle">Обслуживание установки</h2>
+          <p class="hint" id="manage-summary"></p>
+          <div class="list" id="detect-list"></div>
+          <div class="manage-actions">
+            <button id="btn-diagnostics" class="btn ghost compact" type="button" data-i18n="diagnostics">Диагностика</button>
+            <button id="btn-repair" class="btn ghost compact" type="button" data-i18n="repair">Восстановить</button>
+            <button id="btn-update" class="btn ghost compact" type="button" data-i18n="updateInstaller">Обновить установщик</button>
+          </div>
+          <p class="hint" id="update-status"></p>
+          <button id="update-apply" class="btn primary compact" type="button" data-i18n="updateApply" hidden>Скачать и запустить</button>
+          <button id="btn-remove" class="btn danger compact" type="button" data-i18n="remove">Удалить Nebula</button>
+          <div id="remove-confirm" class="confirm" hidden>
+            <p class="hint warn" id="remove-warning"></p>
+            <label class="check">
+              <input id="keep-settings" type="checkbox" checked />
+              <span data-i18n="keepSettings">Сохранить файлы установки</span>
+            </label>
+            <div class="actions">
+              <button id="remove-no" class="btn ghost compact" type="button" data-i18n="cancel">Отмена</button>
+              <button id="remove-yes" class="btn danger compact" type="button" data-i18n="removeConfirm">Удалить</button>
+            </div>
+          </div>
+          <p class="hint" id="manage-status"></p>
+          <div class="grow"></div>
+          <footer class="actions">
+            <button id="manage-back" class="btn ghost" type="button" data-i18n="back">Назад</button>
+            <button id="manage-close" class="btn primary" type="button" data-i18n="close">Закрыть</button>
+          </footer>
+        </section>
+
+        <section class="screen manage" data-screen="diagnostics" hidden>
+          <h2 class="screen-title" data-i18n="diagnostics">Диагностика</h2>
+          <p class="hint" id="diag-summary"></p>
+          <ul class="list" id="diag-list"></ul>
+          <div class="grow"></div>
+          <footer class="actions">
+            <button id="diag-back" class="btn ghost" type="button" data-i18n="back">Назад</button>
+            <button id="diag-logs" class="btn ghost" type="button" data-i18n="logs">Логи</button>
           </footer>
         </section>
       </main>

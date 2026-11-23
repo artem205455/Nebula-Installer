@@ -67,6 +67,12 @@ type Options struct {
 	AllowHTTPHosts []string
 	// Retries is the number of extra attempts after a transient failure.
 	Retries int
+	// Resume continues an interrupted download instead of starting over. The
+	// bytes received so far and the record of what they belong to live next to
+	// dst as <dst>.part and <dst>.part.json; a partial file from another URL, a
+	// longer file than the release, or a version the server no longer has is
+	// discarded and fetched again. See resume.go.
+	Resume bool
 	// RetryDelay is the base backoff, doubled on every attempt.
 	RetryDelay time.Duration
 	// ExpectedSize is the size announced by the manifest; it is used when the
@@ -97,6 +103,9 @@ func Fetch(ctx context.Context, rawURL, dst string, opts Options) (*Result, erro
 	u, err := validateURL(rawURL, opts.AllowInsecure, opts.AllowHTTPHosts)
 	if err != nil {
 		return nil, err
+	}
+	if opts.Resume {
+		return fetchResumable(ctx, u.String(), dst, opts)
 	}
 
 	var lastErr error
