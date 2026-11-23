@@ -1,6 +1,7 @@
-// Command nebula-server serves Nebula's release manifests and packages to the
-// installer and the launcher, streaming them from the private GitHub release
-// repositories with a token that never leaves this process.
+// Command nebula-server serves the Nebula website and the three components'
+// release files: the Windows installer, the launcher and the client. It streams
+// them from the private GitHub release repositories with a token that never
+// leaves this process.
 //
 // It stores nothing: each request resolves the release asset through the GitHub
 // API (cached for a minute) and then streams the bytes, forwarding Range so a
@@ -19,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -45,10 +47,7 @@ func main() {
 		cfg.Listen = *listen
 	}
 	if *printConfig {
-		fmt.Printf("listen=%s\npublicBaseURL=%s\nserveComponent=%s\ntoken=%s\nlauncher=%s@%s\nclient=%s@%s\nassetCacheTTL=%s\nstrictManifest=%t\n",
-			cfg.Listen, cfg.PublicBaseURL, serving(cfg.ServeComponent), described(cfg.Token),
-			cfg.Launcher.Repo, cfg.Launcher.Tag, cfg.Client.Repo, cfg.Client.Tag,
-			cfg.AssetCacheTTL, cfg.StrictManifestURL)
+		printConfiguration(cfg)
 		return
 	}
 	// A typo in SERVE_COMPONENT would leave a healthy-looking instance serving
@@ -67,45 +66,85 @@ func main() {
 		logger.Warn("GITHUB_TOKEN is not set: every release request will answer 503 until it is")
 	}
 	if cfg.PublicBaseURL == "" {
-		logger.Warn("PUBLIC_BASE_URL is not set: the server cannot tell you when a signed manifest points elsewhere")
+		logger.Warn("PUBLIC_BASE_URL is not set: a signed manifest cannot be checked and the website has no download link")
 	}
 
-	server := &http.Server{
-		Addr:              cfg.Listen,
-		Handler:           releaseserve.New(cfg, logger).Handler(),
+	srv := releaseserve.New(cfg, logger)
+	if err := srv.SiteError(); err != nil {
+		// The release routes do not depend on the site, so this is a warning: the
+		// downloads keep working while the page is fixed.
+		logger.Error("the website is unavailable; / will answer 503", "err", err, "webRoot", cfg.WebRoot)
+	}
+	handler := srv.Handler()
+
+	// One handler, one or two listeners. The site and the releases are the same
+	// document tree; WEB_LISTEN exists so a reverse proxy can map the site domain
+	// and the download domain to different addresses on the same host.
+	addresses := []string{cfg.Listen}
+	if web := strings.TrimSpace(cfg.WebListen); web != "" && web != cfg.Listen {
+		addresses = append(addresses, web)
+	}
+
+	servers := make([]*http.Server, 0, len(addresses))
+	for _, addr := range addresses {
+		servers = append(servers, newHTTPServer(addr, handler))
+	}
+
+	shutdown := make(chan os.Signal, 1)
+	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
+
+	errs := make(chan error, len(servers))
+	var wg sync.WaitGroup
+	for i, server := range servers {
+		wg.Add(1)
+		go func(addr string, server *http.Server) {
+			defer wg.Done()
+			logger.Info("nebula-server listening",
+				"addr", addr, "version", version,
+				"serves", serving(cfg.ServeComponent),
+				"site", cfg.SiteURL,
+				"installer", cfg.InstallerURL(),
+				"publicBaseURL", cfg.PublicBaseURL)
+			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errs <- fmt.Errorf("%s: %w", addr, err)
+			}
+		}(addresses[i], server)
+	}
+
+	select {
+	case err := <-errs:
+		logger.Error("server stopped", "err", err)
+		os.Exit(1)
+	case <-shutdown:
+	}
+
+	logger.Info("shutting down")
+	// A download in flight gets 20 seconds to finish; new connections stop at
+	// once.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for _, server := range servers {
+		if err := server.Shutdown(ctx); err != nil {
+			logger.Error("shutdown incomplete", "addr", server.Addr, "err", err)
+			_ = server.Close()
+		}
+	}
+	wg.Wait()
+}
+
+// newHTTPServer builds a listener with the timeouts this server wants: a long
+// package download must never hit a write timeout, but a stalled request must.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:    addr,
+		Handler: handler,
+		// The client sends a request line and headers, then reads for minutes.
 		ReadHeaderTimeout: 15 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		// No WriteTimeout: a package download is as long as the player's line
 		// takes. Idle connections are still bounded below.
 		WriteTimeout: 0,
 		IdleTimeout:  120 * time.Second,
-	}
-
-	shutdown := make(chan os.Signal, 1)
-	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
-
-	go func() {
-		logger.Info("nebula-server listening",
-			"addr", cfg.Listen, "version", version,
-			"serves", serving(cfg.ServeComponent),
-			"launcher", cfg.Launcher.Repo+"@"+cfg.Launcher.Tag,
-			"client", cfg.Client.Repo+"@"+cfg.Client.Tag,
-			"publicBaseURL", cfg.PublicBaseURL)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("server stopped", "err", err)
-			os.Exit(1)
-		}
-	}()
-
-	<-shutdown
-	logger.Info("shutting down")
-	// A download in flight gets 20 seconds to finish; new connections stop at
-	// once.
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if err := server.Shutdown(ctx); err != nil {
-		logger.Error("shutdown incomplete", "err", err)
-		_ = server.Close()
 	}
 }
 
@@ -119,6 +158,21 @@ func newLogger() *slog.Logger {
 	return slog.New(handler)
 }
 
+// printConfiguration writes the resolved settings for an operator to read before
+// starting the service. It never prints the token, only whether it is configured.
+func printConfiguration(cfg releaseserve.Config) {
+	fmt.Printf("listen=%s\nwebListen=%s\npublicBaseURL=%s\nsiteURL=%s\nwebRoot=%s\n"+
+		"installerURL=%s\nserveComponent=%s\ntoken=%s\n"+
+		"launcher=%s@%s\nclient=%s@%s\ninstaller=%s@%s\n"+
+		"assetCacheTTL=%s\nstrictManifest=%t\n",
+		cfg.Listen, orNone(cfg.WebListen), cfg.PublicBaseURL, cfg.SiteURL, orNone(cfg.WebRoot),
+		cfg.InstallerURL(), serving(cfg.ServeComponent), described(cfg.Token),
+		cfg.Launcher.Repo, cfg.Launcher.Tag,
+		cfg.Client.Repo, cfg.Client.Tag,
+		cfg.Installer.Repo, cfg.Installer.Tag,
+		cfg.AssetCacheTTL, cfg.StrictManifestURL)
+}
+
 // described renders a secret as "configured (N bytes)" or "missing".
 func described(secret string) string {
 	if strings.TrimSpace(secret) == "" {
@@ -130,9 +184,17 @@ func described(secret string) string {
 // serving names what an instance answers for, in one word.
 func serving(component string) string {
 	if strings.TrimSpace(component) == "" {
-		return "launcher+client"
+		return "launcher+client+installer"
 	}
 	return strings.ToLower(strings.TrimSpace(component))
+}
+
+// orNone renders an optional setting so a blank line is unambiguous.
+func orNone(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "none"
+	}
+	return value
 }
 
 // probe asks a running server whether it is healthy, for container health checks

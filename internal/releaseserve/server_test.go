@@ -225,6 +225,13 @@ func newTestServer(t *testing.T, mutate func(*Config)) *testSetup {
 					"nebula-client-1.0.0.zip": []byte("client-package-bytes"),
 				},
 			},
+			"artem205455/Nebula-Installer@installer-stable": {
+				tag: "installer-stable",
+				assets: map[string][]byte{
+					"NebulaInstaller.exe":        []byte("MZ installer bytes"),
+					"NebulaInstaller.exe.sha256": []byte("6d0a1f  NebulaInstaller.exe\n"),
+				},
+			},
 		},
 		status: map[string]int{},
 	}
@@ -234,6 +241,7 @@ func newTestServer(t *testing.T, mutate func(*Config)) *testSetup {
 	cfg := Config{
 		Listen:        ":0",
 		PublicBaseURL: "https://nebula.test",
+		SiteURL:       "https://nebula.test",
 		Token:         "test-token",
 		APIBase:       api.URL,
 		Launcher: Component{
@@ -243,6 +251,11 @@ func newTestServer(t *testing.T, mutate func(*Config)) *testSetup {
 		Client: Component{
 			Name: "client", Repo: "artem205455/Nebula-Client",
 			Tag: "client-stable", ManifestName: "client-manifest.json",
+		},
+		Installer: Component{
+			Name: "installer", Repo: "artem205455/Nebula-Installer",
+			Tag:          "installer-stable",
+			StaticAssets: []string{"NebulaInstaller.exe", "NebulaInstaller.exe.sha256"},
 		},
 		AssetCacheTTL: time.Minute,
 		APITimeout:    5 * time.Second,
@@ -561,13 +574,140 @@ func TestAssetResolutionIsCached(t *testing.T) {
 
 func TestIndexListsTheRoutes(t *testing.T) {
 	s := newTestServer(t, nil)
-	resp, body := get(t, s.http.URL+"/", nil)
+	resp, body := get(t, s.http.URL+"/api", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
-	if !strings.Contains(string(body), "/launcher/stable/launcher-manifest.json") ||
-		!strings.Contains(string(body), "/client/stable/client-manifest.json") {
-		t.Fatalf("index does not list both manifests: %s", body)
+	for _, want := range []string{
+		"/launcher/stable/launcher-manifest.json",
+		"/client/stable/client-manifest.json",
+		"/installer/stable/NebulaInstaller.exe",
+		"https://nebula.test/installer/stable/NebulaInstaller.exe",
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("the route list does not mention %q: %s", want, body)
+		}
+	}
+}
+
+/* ---------- the website and the Windows installer ---------- */
+
+// TestWebsiteIsServedAtTheRoot checks the page a visitor gets, and that its
+// download button points at the configured distribution origin rather than at
+// whatever address the process happens to listen on.
+func TestWebsiteIsServedAtTheRoot(t *testing.T) {
+	s := newTestServer(t, func(c *Config) {
+		c.PublicBaseURL = "https://installer.nebula.xyz.ci"
+		c.SiteURL = "https://nebula.xyz.ci"
+	})
+
+	resp, body := get(t, s.http.URL+"/", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d (%s)", resp.StatusCode, body)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("content type = %q", ct)
+	}
+	page := string(body)
+	if !strings.Contains(page, `href="https://installer.nebula.xyz.ci/installer/stable/NebulaInstaller.exe"`) {
+		t.Fatalf("the download button does not lead to the installer: %s", page)
+	}
+	if !strings.Contains(page, `href="https://nebula.xyz.ci/"`) {
+		t.Fatalf("the canonical address is missing: %s", page)
+	}
+	if strings.Contains(page, "{{") {
+		t.Fatalf("an unreplaced marker reached the page: %s", page)
+	}
+	if strings.Contains(page, "127.0.0.1") || strings.Contains(page, ":0") {
+		t.Fatalf("the page leaks an internal address: %s", page)
+	}
+
+	// The stylesheet the page references is there, with a type the browser can use.
+	style, css := get(t, s.http.URL+"/styles.css?v=test", nil)
+	if style.StatusCode != http.StatusOK {
+		t.Fatalf("styles.css: status = %d", style.StatusCode)
+	}
+	if ct := style.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/css") {
+		t.Fatalf("styles.css content type = %q", ct)
+	}
+	if !strings.Contains(string(css), "--accent") {
+		t.Fatal("styles.css does not look like the page's stylesheet")
+	}
+}
+
+// TestInstallerIsServedWithItsOwnType is the download the website links to: the
+// executable and its checksum, streamed from the private installer release.
+func TestInstallerIsServedWithItsOwnType(t *testing.T) {
+	s := newTestServer(t, nil)
+	rel := s.fake.releases["artem205455/Nebula-Installer@installer-stable"]
+
+	resp, body := get(t, s.http.URL+"/installer/stable/NebulaInstaller.exe", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d (%s)", resp.StatusCode, body)
+	}
+	if !bytes.Equal(body, rel.assets["NebulaInstaller.exe"]) {
+		t.Fatalf("body = %q", body)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/vnd.microsoft.portable-executable" {
+		t.Fatalf("content type = %q", ct)
+	}
+	if got := resp.Header.Get("Content-Length"); got != strconv.Itoa(len(body)) {
+		t.Fatalf("content length = %q", got)
+	}
+	if cd := resp.Header.Get("Content-Disposition"); !strings.Contains(cd, "NebulaInstaller.exe") {
+		t.Fatalf("content disposition = %q", cd)
+	}
+
+	checksum, sum := get(t, s.http.URL+"/installer/stable/NebulaInstaller.exe.sha256", nil)
+	if checksum.StatusCode != http.StatusOK {
+		t.Fatalf("checksum: status = %d", checksum.StatusCode)
+	}
+	if ct := checksum.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Fatalf("checksum content type = %q", ct)
+	}
+	if !strings.Contains(string(sum), "NebulaInstaller.exe") {
+		t.Fatalf("checksum body = %q", sum)
+	}
+
+	if resp, _ := get(t, s.http.URL+"/installer/stable/launcher-manifest.json", nil); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("the installer release must not serve another component's file: %d", resp.StatusCode)
+	}
+	if resp, _ := get(t, s.http.URL+"/installer/stable/NebulaInstaller.bat", nil); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("an unpublished name must be refused: %d", resp.StatusCode)
+	}
+}
+
+// TestInstallerInstanceServesOnlyTheInstaller is the port rule applied to the
+// third component.
+func TestInstallerInstanceServesOnlyTheInstaller(t *testing.T) {
+	s := newTestServer(t, func(c *Config) { c.ServeComponent = "installer" })
+
+	if resp, body := get(t, s.http.URL+"/installer/stable/NebulaInstaller.exe", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the installer must be served: %d (%s)", resp.StatusCode, body)
+	}
+	for _, path := range []string{
+		"/launcher/stable/launcher-manifest.json",
+		"/client/stable/client-manifest.json",
+	} {
+		resp, _ := get(t, s.http.URL+path, nil)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s: status = %d, want 404", path, resp.StatusCode)
+		}
+		if got := errorCode(resp); got != CodeNotServed {
+			t.Fatalf("%s: code = %q, want %q", path, got, CodeNotServed)
+		}
+	}
+}
+
+// TestSiteIsIndependentOfTheToken keeps the page available when the releases
+// cannot be read: a missing token is a release problem, not a website problem.
+func TestSiteIsIndependentOfTheToken(t *testing.T) {
+	s := newTestServer(t, func(c *Config) { c.Token = "" })
+	if resp, body := get(t, s.http.URL+"/", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the site must still be served: %d (%s)", resp.StatusCode, body)
+	}
+	if resp, _ := get(t, s.http.URL+"/launcher/stable/launcher-manifest.json", nil); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("a release request without a token must answer 503, got %d", resp.StatusCode)
 	}
 }
 
@@ -659,7 +799,7 @@ func TestClientInstanceServesOnlyTheClient(t *testing.T) {
 
 	// The index and /healthz say what this instance is, so two units on two
 	// ports can be told apart without reading the environment.
-	_, index := get(t, s.http.URL+"/", nil)
+	_, index := get(t, s.http.URL+"/api", nil)
 	if strings.Contains(string(index), "/launcher/stable/") {
 		t.Fatalf("the client's instance advertises the launcher route: %s", index)
 	}

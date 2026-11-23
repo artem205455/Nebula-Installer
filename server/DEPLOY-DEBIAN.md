@@ -7,6 +7,47 @@ serves only `/launcher/...`.
 Port **39079** belongs to the existing installer server. Nothing here reads,
 reconfigures or restarts it.
 
+## Public names
+
+Two names, one handler:
+
+| Name | Serves |
+| --- | --- |
+| `nebula.xyz.ci` | the landing page (embedded in the binary) |
+| `installer.nebula.xyz.ci` | the landing page and every download: `/installer/…`, `/launcher/…`, `/client/…` |
+
+`PUBLIC_BASE_URL=https://installer.nebula.xyz.ci` is what the installer, the
+launcher and the release workflows use, so an internal port never reaches a
+player. TLS terminates at the proxy; the binary itself listens on a local port.
+
+```nginx
+# nebula.xyz.ci — the site
+server {
+    listen 443 ssl http2;
+    server_name nebula.xyz.ci;
+    location / { proxy_pass http://127.0.0.1:39080; proxy_set_header Host $host; }
+}
+
+# installer.nebula.xyz.ci — the site and the downloads
+server {
+    listen 443 ssl http2;
+    server_name installer.nebula.xyz.ci;
+    location / {
+        proxy_pass http://127.0.0.1:39080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_buffering off;        # stream packages, do not spool them to disk
+        proxy_request_buffering off;
+        proxy_read_timeout 1h;      # a slow line is not an error
+    }
+}
+```
+
+The split deployment (a client instance on 39080 and a launcher instance on
+39081) works the same way: route `/client/` to 39080 and `/launcher/` to 39081,
+and let either instance answer `/` for the site.
+
+
 ```
                     ┌───────────────────────────────────────────────┐
  player's installer │ http://151.115.98.31:39081/launcher/stable/…   │  launcher only

@@ -66,7 +66,7 @@ const (
 
 var (
 	// ManifestURL is the launcher's stable manifest, served by the Nebula
-	// distribution server (cmd/nebula-server).
+	// distribution server (cmd/nebula-server) at installer.nebula.xyz.ci.
 	//
 	// The server proxies the private GitHub release repositories; nothing here
 	// points at github.com, because a player cannot authenticate there. Release
@@ -74,7 +74,7 @@ var (
 	// carries the URL it was published to:
 	//
 	//	-ldflags "-X github.com/nebula-client/installer/internal/config.ManifestURL=https://..."
-	ManifestURL = "https://releases.nebula-client.net/launcher/stable/launcher-manifest.json"
+	ManifestURL = "https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json"
 
 	// DevMode relaxes production guards. It is only ever true in builds that
 	// pass -X ...config.DevMode=true, never in a release build.

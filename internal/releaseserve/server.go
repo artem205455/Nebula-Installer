@@ -7,10 +7,13 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nebula-client/installer/internal/website"
 )
 
 const (
@@ -31,12 +34,19 @@ type cachedAsset struct {
 	fetched time.Time
 }
 
-// Server serves the two components' manifests and packages, streaming the bytes
-// from GitHub without storing them.
+// Server serves the website and the three components' assets, streaming the
+// bytes from GitHub without storing them.
 type Server struct {
-	cfg Config
-	gh  *GitHub
-	log *slog.Logger
+	cfg  Config
+	gh   *GitHub
+	log  *slog.Logger
+	site *website.Site
+	// siteHandler is the site's own mux, built once: a handler per request would
+	// rebuild the routing table for every visitor.
+	siteHandler http.Handler
+	// siteErr is why the site could not be built. It is reported by / and never
+	// contains a secret: it is a missing file or an empty address.
+	siteErr error
 
 	mu    sync.RWMutex
 	cache map[string]cachedAsset
@@ -51,23 +61,56 @@ func New(cfg Config, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{
+	server := &Server{
 		cfg:   cfg,
 		gh:    NewGitHub(cfg.APIBase, cfg.Token, cfg.Version),
 		log:   logger,
 		cache: make(map[string]cachedAsset),
 		now:   time.Now,
 	}
+	if strings.TrimSpace(cfg.WebRoot) != "" {
+		server.site, server.siteErr = website.NewFromDir(cfg.WebRoot, cfg.InstallerURL(), cfg.SiteURL, cfg.Version)
+	} else {
+		server.site, server.siteErr = website.New(cfg.InstallerURL(), cfg.SiteURL, cfg.Version)
+	}
+	if server.siteErr != nil {
+		logger.Error("the website could not be prepared", "err", server.siteErr)
+	} else {
+		server.siteHandler = server.site.Handler()
+	}
+	return server
 }
 
-// Handler is the whole HTTP surface.
+// SiteError reports why the website is unavailable, or nil.
+func (s *Server) SiteError() error { return s.siteErr }
+
+// Handler is the whole HTTP surface: the site at /, the routes at /api, the
+// health probe, and one route per component.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
-	mux.HandleFunc("GET /{$}", s.handleIndex)
+	mux.HandleFunc("GET /api", s.handleRoutes)
 	mux.HandleFunc("GET /{component}/stable/{asset}", s.handleAsset)
-	mux.HandleFunc("GET /", s.handleNotFound)
+	mux.HandleFunc("GET /", s.handleSite)
 	return s.withLogging(s.withRecovery(mux))
+}
+
+// handleSite serves the landing page and its files, and answers anything the
+// site does not contain with the server's JSON 404 — a mistyped release path
+// must not look like a missing page.
+func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
+	if s.site == nil {
+		// The site is embedded, so this only happens when WEB_ROOT points at a
+		// directory that is missing files, or the installer address is empty.
+		s.writeError(w, r, newError(CodeNotConfigured,
+			"the website is not available in this deployment; the release routes still work", s.siteErr))
+		return
+	}
+	if !s.site.Exists(r.URL.Path) {
+		s.handleNotFound(w, r)
+		return
+	}
+	s.siteHandler.ServeHTTP(w, r)
 }
 
 // Routes the server answers. They are the URLs the installer and the launcher
@@ -80,23 +123,34 @@ type routeInfo struct {
 	ContentType string `json:"contentType"`
 }
 
-func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	routes := make([]routeInfo, 0, 2)
+// handleRoutes lists every route this instance serves. It is the machine
+// readable companion to the website, and it is what a deployment check reads
+// first.
+func (s *Server) handleRoutes(w http.ResponseWriter, r *http.Request) {
+	routes := make([]routeInfo, 0, 6)
 	for _, component := range s.cfg.components() {
-		routes = append(routes, routeInfo{
-			Path:        "/" + component.Name + "/stable/" + component.ManifestName,
-			Component:   component.Name,
-			Repository:  component.Repo,
-			Tag:         component.Tag,
-			ContentType: "application/json",
-		})
+		assets := make([]string, 0, 1+len(component.StaticAssets))
+		if component.ManifestName != "" {
+			assets = append(assets, component.ManifestName)
+		}
+		assets = append(assets, component.StaticAssets...)
+		for _, asset := range assets {
+			routes = append(routes, routeInfo{
+				Path:        "/" + component.Name + "/stable/" + asset,
+				Component:   component.Name,
+				Repository:  component.Repo,
+				Tag:         component.Tag,
+				ContentType: contentTypeFor(asset),
+			})
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":           "nebula-server",
 		"version":        s.cfg.Version,
 		"serveComponent": s.cfg.servedLabel(),
+		"site":           s.cfg.SiteURL,
+		"installer":      s.cfg.InstallerURL(),
 		"routes":         routes,
-		"note":           "versioned packages are served at the same prefix, named by their release asset",
 	})
 }
 
@@ -105,6 +159,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":          "ok",
 		"version":         s.cfg.Version,
 		"publicBaseURL":   s.cfg.PublicBaseURL,
+		"siteURL":         s.cfg.SiteURL,
+		"webListen":       s.cfg.WebListen,
+		"siteReady":       s.site != nil,
 		"serveComponent":  s.cfg.servedLabel(),
 		"tokenConfigured": s.cfg.Token != "",
 		"launcher": map[string]string{
@@ -115,7 +172,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			"repo": s.cfg.Client.Repo,
 			"tag":  s.cfg.Client.Tag,
 		},
-		"assetCacheTTL": s.cfg.AssetCacheTTL.String(),
+		"installer": map[string]string{
+			"repo": s.cfg.Installer.Repo,
+			"tag":  s.cfg.Installer.Tag,
+		},
+		"assetCacheTTL":  s.cfg.AssetCacheTTL.String(),
 		"strictManifest": s.cfg.StrictManifestURL,
 	})
 }
@@ -179,21 +240,51 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 const (
 	kindManifest = "manifest"
 	kindPackage  = "package"
+	// kindFile is a file published under a fixed name (the installer's
+	// executable and its checksum): streamed like a package, but not a zip.
+	kindFile = "file"
 )
 
 // allowedAsset decides whether a requested name is something this component's
 // release is allowed to contain. It keeps the proxy from becoming a generic
-// GitHub asset reader: only the manifest and the component's own packages are
-// reachable.
+// GitHub asset reader: only the manifest, the component's own packages and the
+// files it publishes by name are reachable.
 func allowedAsset(component Component, name string) (string, bool) {
-	if name == component.ManifestName {
+	if component.ManifestName != "" && name == component.ManifestName {
 		return kindManifest, true
+	}
+	for _, static := range component.StaticAssets {
+		if name == static {
+			return kindFile, true
+		}
+	}
+	// A versioned package only exists for a component that publishes a manifest;
+	// the installer's release has two fixed files and nothing else.
+	if component.ManifestName == "" {
+		return "", false
 	}
 	prefix := "nebula-" + component.Name + "-"
 	if strings.HasPrefix(name, prefix) && strings.HasSuffix(strings.ToLower(name), ".zip") && validAssetName(name) {
 		return kindPackage, true
 	}
 	return "", false
+}
+
+// contentTypeFor is the MIME type of a published asset, so a download does not
+// have to be guessed by the browser.
+func contentTypeFor(name string) string {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".zip":
+		return "application/zip"
+	case ".exe":
+		return "application/vnd.microsoft.portable-executable"
+	case ".sha256":
+		return "text/plain; charset=utf-8"
+	case ".json":
+		return "application/json; charset=utf-8"
+	default:
+		return "application/octet-stream"
+	}
 }
 
 // validAssetName keeps a path segment to characters a release asset name uses,
@@ -381,7 +472,7 @@ func (s *Server) servePackage(w http.ResponseWriter, r *http.Request, component 
 
 	if r.Method == http.MethodHead {
 		size := asset.Size
-		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Type", contentTypeFor(asset.Name))
 		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 		w.Header().Set("Accept-Ranges", "bytes")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", asset.Name))
@@ -416,7 +507,7 @@ func (s *Server) servePackage(w http.ResponseWriter, r *http.Request, component 
 	if w.Header().Get("Accept-Ranges") == "" {
 		w.Header().Set("Accept-Ranges", "bytes")
 	}
-	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Type", contentTypeFor(asset.Name))
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", asset.Name))
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

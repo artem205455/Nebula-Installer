@@ -22,7 +22,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
 out="dist/nebula-server-${version}.zip"
 rm -f "$out"
 ( cd build/server && zip -q "$root/$out" nebula-server nebula-server.exe )
-zip -q -j "$out" server/README.md server/DEPLOY-DEBIAN.md server/.env.example \
+zip -q -j "$out" server/README.md server/DEPLOY-DEBIAN.md server/env.example \
   server/env/client.env.example server/env/launcher.env.example \
   server/systemd/nebula-client-server.service server/systemd/nebula-launcher-server.service
 

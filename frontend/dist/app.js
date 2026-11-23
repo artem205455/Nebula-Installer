@@ -26,6 +26,7 @@
       logs: "Логи",
       back: "Назад",
       done: "Готово",
+      play: "Играть",
       installed: "Уже установлено: {v}. Установка обновит файлы.",
       target: "Эту папку нельзя использовать для установки.",
       errors: {
@@ -54,6 +55,7 @@
       logs: "Logs",
       back: "Back",
       done: "Done",
+      play: "Play",
       installed: "Version {v} is already installed. Installing again updates the files.",
       target: "That folder cannot be used for the installation.",
       errors: {
@@ -116,6 +118,7 @@
     target: "",
     installed: null,
     busy: false,
+    canLaunch: false,
     percent: 0,
   };
 
@@ -132,6 +135,8 @@
     bar: $("#bar"),
     percent: $("#percent"),
     cancel: $("#cancel"),
+    launch: $("#launch"),
+    doneLogs: $("#open-logs-done"),
     errorText: $("#error-text"),
     errorDetail: $("#error-detail"),
     retry: $("#retry"),
@@ -173,19 +178,28 @@
   function resetProgress() {
     state.percent = 0;
     el.bar.style.width = "0%";
+    el.bar.classList.remove("moving");
     el.percent.textContent = "0%";
   }
 
   // Real progress only, and never backwards: the backend already reports a
   // monotonic percentage, and this keeps a late or repeated event from moving
-  // the bar back.
+  // the bar back. The highlight follows the bar, so an install that has not
+  // started moving does not look busy.
   function renderProgress(p) {
     const incoming = Number(p && p.percent);
     if (Number.isFinite(incoming) && incoming > state.percent) {
       state.percent = Math.min(100, incoming);
     }
     el.bar.style.width = state.percent + "%";
+    el.bar.classList.toggle("moving", state.percent > 0);
     el.percent.textContent = Math.floor(state.percent) + "%";
+  }
+
+  // The Play button only exists when the launcher the record names is really on
+  // disk: offering to start something that is not there is worse than hiding it.
+  function updateDoneActions() {
+    if (el.launch) el.launch.hidden = !state.canLaunch;
   }
 
   function showDone() {
@@ -193,6 +207,7 @@
     state.percent = 100;
     el.bar.style.width = "100%";
     el.percent.textContent = "100%";
+    updateDoneActions();
     show("done");
   }
 
@@ -322,6 +337,16 @@
     el.cancel.addEventListener("click", cancelInstall);
     el.retry.addEventListener("click", backToSettings);
     el.logs.addEventListener("click", () => call("OpenLogFolder").catch(() => {}));
+    if (el.doneLogs) el.doneLogs.addEventListener("click", () => call("OpenLogFolder").catch(() => {}));
+    if (el.launch) {
+      el.launch.addEventListener("click", () => {
+        // The launcher starts detached; the installer has nothing left to do but
+        // get out of the way, so it closes once the process has been handed over.
+        call("LaunchClient")
+          .then(() => call("QuitApp"))
+          .catch((err) => showError({ code: "unknown", message: String(err) }));
+      });
+    }
     $("#close-done").addEventListener("click", () => call("QuitApp"));
     $("#close-error").addEventListener("click", () => call("QuitApp"));
     $("#btn-close").addEventListener("click", () => call("QuitApp"));
@@ -341,6 +366,8 @@
     eventsApi.EventsOn("install:state", (next) => {
       if (!next) return;
       state.installed = next.installed || null;
+      state.canLaunch = !!next.canLaunch;
+      updateDoneActions();
       if (next.targetDir) {
         state.target = next.targetDir;
         if (!el.path.value) el.path.value = next.targetDir;
@@ -399,7 +426,9 @@
         state.target = initial.targetDir || "";
         state.installed = initial.installed || null;
         state.busy = !!initial.busy;
+        state.canLaunch = !!initial.canLaunch;
         el.path.value = state.target;
+        updateDoneActions();
       }
     } catch (err) {
       console.warn("[nebula] bootstrap failed", err);

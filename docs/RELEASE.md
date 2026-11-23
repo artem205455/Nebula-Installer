@@ -5,9 +5,9 @@ repository release, and `nebula-server` (in this repository) streams those asset
 to the installer and the launcher with a token only the server holds.
 
 ```
-Nebula-Client   @ client-stable    ──► nebula-server (port 39080) ──► /client/stable/…
-Nebula-Launcher @ launcher-stable  ──► nebula-server (port 39081) ──► /launcher/stable/…
-Nebula-Installer@ installer-stable ──► its own server (port 39079, unchanged)
+Nebula-Client    @ client-stable    ──► /client/stable/…     on installer.nebula.xyz.ci
+Nebula-Launcher  @ launcher-stable  ──► /launcher/stable/…   on installer.nebula.xyz.ci
+Nebula-Installer @ installer-stable ──► /installer/stable/NebulaInstaller.exe
 ```
 
 | Release | Workflow | Private tag | Assets |
@@ -16,14 +16,16 @@ Nebula-Installer@ installer-stable ──► its own server (port 39079, unchang
 | Launcher | `Nebula-Launcher/.github/workflows/release.yml` | `launcher-stable` | `nebula-launcher-<v>.zip`, `launcher-manifest.json` |
 | Installer | `.github/workflows/release.yml` (this repository) | `installer-stable` | `NebulaInstaller.exe`, `.sha256` |
 
-`nebula-server` runs as two instances of the same binary. Each serves one
-component and refuses the other:
+`nebula-server` serves them from two names: the website at `nebula.xyz.ci` and the
+downloads at `installer.nebula.xyz.ci`. Everything below the download domain is
+the server's own routing, so no internal port appears in a public link:
 
 ```
-http://151.115.98.31:39080/client/stable/client-manifest.json
-http://151.115.98.31:39080/client/stable/nebula-client-<v>.zip
-http://151.115.98.31:39081/launcher/stable/launcher-manifest.json
-http://151.115.98.31:39081/launcher/stable/nebula-launcher-<v>.zip
+https://installer.nebula.xyz.ci/installer/stable/NebulaInstaller.exe
+https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json
+https://installer.nebula.xyz.ci/launcher/stable/nebula-launcher-<v>.zip
+https://installer.nebula.xyz.ci/client/stable/client-manifest.json
+https://installer.nebula.xyz.ci/client/stable/nebula-client-<v>.zip
 ```
 
 See [server/README.md](../server/README.md) for the routes, configuration and
@@ -59,7 +61,7 @@ Settings → Secrets and variables → Actions, per repository.
 
 | Kind | Name | Value |
 | --- | --- | --- |
-| Variable | `LAUNCHER_MANIFEST_URL` | `http://151.115.98.31:39081/launcher/stable/launcher-manifest.json` |
+| Variable | `LAUNCHER_MANIFEST_URL` | `https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json` |
 
 **Nebula-Launcher**
 
@@ -68,9 +70,9 @@ Settings → Secrets and variables → Actions, per repository.
 | Secret | `LAUNCHER_SIGNING_KEY` | contents of `keys/launcher-release-1.key` |
 | Variable | `LAUNCHER_PUBKEY` | contents of `keys/launcher-release-1.pub` |
 | Secret | `NEBULA_SOURCE_TOKEN` | PAT that can read `Nebula-Installer` (the signing tool) |
-| Variable | `PUBLIC_BASE_URL` | `http://151.115.98.31:39081` |
-| Variable | `LAUNCHER_MANIFEST_URL` | `http://151.115.98.31:39081/launcher/stable/launcher-manifest.json` |
-| Variable | `CLIENT_MANIFEST_URL` | `http://151.115.98.31:39080/client/stable/client-manifest.json` |
+| Variable | `PUBLIC_BASE_URL` | `https://installer.nebula.xyz.ci` |
+| Variable | `LAUNCHER_MANIFEST_URL` | `https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json` |
+| Variable | `CLIENT_MANIFEST_URL` | `https://installer.nebula.xyz.ci/client/stable/client-manifest.json` |
 
 **Nebula-Client**
 
@@ -79,7 +81,7 @@ Settings → Secrets and variables → Actions, per repository.
 | Secret | `CLIENT_SIGNING_KEY` | contents of `keys/client-release-1.key` |
 | Variable | `CLIENT_PUBKEY` | contents of `keys/client-release-1.pub` |
 | Secret | `NEBULA_SOURCE_TOKEN` | PAT that can read `Nebula-Installer` |
-| Variable | `PUBLIC_BASE_URL` | `http://151.115.98.31:39080` |
+| Variable | `PUBLIC_BASE_URL` | `https://installer.nebula.xyz.ci` |
 
 `PUBLIC_BASE_URL` is what makes the manifests point at the server: the release
 workflows sign `package.url` as `${PUBLIC_BASE_URL}/<component>/stable/<file>`,

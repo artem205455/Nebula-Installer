@@ -11,7 +11,7 @@
     <div class="app">
       <header class="titlebar">
         <div class="brand">
-          <img class="logo logo-sm" src="logo.png" alt="Nebula" draggable="false" />
+          <img class="logo logo-sm" src="logo.svg" alt="Nebula" draggable="false" />
           <span class="brand-name">Nebula</span>
         </div>
         <div class="window-buttons">
@@ -55,7 +55,7 @@
 
         <section class="screen install" data-screen="install" hidden>
           <div class="grow"></div>
-          <img class="logo logo-lg" src="logo.png" alt="Nebula" draggable="false" />
+          <img class="logo logo-lg" src="logo.svg" alt="Nebula" draggable="false" />
           <div class="progress">
             <div class="bar"><div class="bar-fill" id="bar"></div></div>
             <div class="percent" id="percent">0%</div>
@@ -72,6 +72,8 @@
           <p class="done-text" data-i18n="done">Готово</p>
           <div class="grow"></div>
           <footer class="actions">
+            <button id="open-logs-done" class="btn ghost" type="button" data-i18n="logs">Логи</button>
+            <button id="launch" class="btn ghost" type="button" data-i18n="play">Играть</button>
             <button id="close-done" class="btn primary" type="button" data-i18n="close">Закрыть</button>
           </footer>
         </section>

@@ -1,47 +1,57 @@
-# nebula-server — the distribution server
+# nebula-server — the website and the distribution server
 
-One small Go binary that serves the two signed manifests and the two packages to
-players, streaming them out of the **private** GitHub release repositories with a
-token nothing else ever sees.
-
-It is deployed as **two instances of the same binary**, one per component, on two
-ports. Neither port answers for the other's component, so a release signed
-against the wrong port is refused instead of quietly installing the wrong thing.
+One small Go binary that serves the Nebula landing page and all three release
+files — the Windows installer, the launcher and the client — streaming them out
+of the **private** GitHub release repositories with a token nothing else ever
+sees.
 
 ```
- player   ► http://151.115.98.31:39081/launcher/stable/launcher-manifest.json  (installer)
-          ► http://151.115.98.31:39081/launcher/stable/nebula-launcher-1.0.0.zip
- launcher ► http://151.115.98.31:39080/client/stable/client-manifest.json
-          ► http://151.115.98.31:39080/client/stable/nebula-client-1.0.0.zip
-                                 |  (both streamed verbatim from GitHub)
-                                 v
+https://nebula.xyz.ci/               the landing page (embedded in the binary)
+https://installer.nebula.xyz.ci/     the downloads
+  /installer/stable/NebulaInstaller.exe        the Windows installer
+  /launcher/stable/launcher-manifest.json      signed, read by the installer
+  /launcher/stable/nebula-launcher-1.0.0.zip
+  /client/stable/client-manifest.json          signed, read by the launcher
+  /client/stable/nebula-client-1.0.0.zip
+                                 │
+                                 ▼
                         private GitHub releases
-                        Nebula-Launcher @ launcher-stable
-                        Nebula-Client   @ client-stable
+                        Nebula-Installer @ installer-stable
+                        Nebula-Launcher  @ launcher-stable
+                        Nebula-Client    @ client-stable
 ```
+
+It can be deployed as one instance or as two of the same binary — one per
+component, on two ports — with `SERVE_COMPONENT` deciding which routes each one
+answers. The single-listener shape is what the two domains use: a reverse proxy
+maps each public name to the same handler.
 
 Nothing is stored on the server and nothing is re-signed: the manifest bytes are
 copied exactly as GitHub holds them, and packages are streamed with a fixed 128 KiB
 buffer (memory per download is flat, the speed is the player's line).
 
-Port **39079** belongs to the installer's own server. It is a different process
-with its own configuration, and nothing here touches it.
+Port **39079** belongs to the installer's own legacy server. It is a different
+process with its own configuration, and nothing here touches it.
 
 ## Routes
 
 | Method | Path | Serves |
 | --- | --- | --- |
-| GET/HEAD | `/healthz` | JSON status: version, served component, configured repos and tags, whether a token is set |
-| GET | `/` | JSON index of the routes **this instance** serves |
-| GET/HEAD | `/launcher/stable/launcher-manifest.json` | the signed launcher manifest, byte for byte (launcher instance) |
-| GET/HEAD | `/launcher/stable/nebula-launcher-<version>.zip` | the launcher package (launcher instance) |
-| GET/HEAD | `/client/stable/client-manifest.json` | the signed client manifest, byte for byte (client instance) |
-| GET/HEAD | `/client/stable/nebula-client-<version>.zip` | the client package (client instance) |
+| GET/HEAD | `/` | the landing page, rendered from the embedded site |
+| GET/HEAD | `/styles.css`, `/logo.svg` | the page's own files, embedded |
+| GET/HEAD | `/healthz` | JSON status: version, served component, addresses, token state |
+| GET | `/api` | JSON list of every route this instance serves |
+| GET/HEAD | `/installer/stable/NebulaInstaller.exe` | the Windows installer |
+| GET/HEAD | `/installer/stable/NebulaInstaller.exe.sha256` | its checksum |
+| GET/HEAD | `/launcher/stable/launcher-manifest.json` | the signed launcher manifest, byte for byte |
+| GET/HEAD | `/launcher/stable/nebula-launcher-<version>.zip` | the launcher package |
+| GET/HEAD | `/client/stable/client-manifest.json` | the signed client manifest, byte for byte |
+| GET/HEAD | `/client/stable/nebula-client-<version>.zip` | the client package |
 
-An instance with `SERVE_COMPONENT=client` answers the `/client/...` routes and
-refuses `/launcher/...` with `404 component_not_served`, without asking GitHub. An
-instance with no `SERVE_COMPONENT` serves both, which is convenient locally and in
-a single-container setup.
+The download button on the page is generated from `PUBLIC_BASE_URL`, so a public
+link can never name an internal host or port, and the page is served even when
+the token is missing (a release problem is not a website problem).
+
 
 Only those names are served: a request for anything else is answered with 404
 without asking GitHub, so the proxy cannot be used to read arbitrary assets from
@@ -84,13 +94,18 @@ Environment only — no flags, no config file.
 | Variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `GITHUB_TOKEN` | yes | — | PAT that can read the two private repositories. Fine-grained: Repository access → only `Nebula-Launcher` and `Nebula-Client`, Permissions → Contents: **Read-only**. Never leaves this process. |
-| `PUBLIC_BASE_URL` | recommended | — | The origin **this instance** is reached at, e.g. `http://151.115.98.31:39080`. A manifest is accepted when its `package.url` is under it, and flagged otherwise. |
-| `SERVE_COMPONENT` | no | — | `client` or `launcher`. The instance serves that component only and answers `404 component_not_served` for the other. Empty serves both. A value that names neither stops the process at startup. |
-| `LISTEN` | no | `:8080` | Bind address, e.g. `:39080` / `:39081`. |
+| `PUBLIC_BASE_URL` | yes | `https://installer.nebula.xyz.ci` | The public origin releases are served from. Clients are built with it, a manifest is accepted when its `package.url` is under it, and the website's download button is generated from it. |
+| `SITE_URL` | no | `https://nebula.xyz.ci` | The public origin of the website, used for the page's canonical link. |
+| `SERVE_COMPONENT` | no | — | `launcher`, `client` or `installer`. The instance serves that component only and answers `404 component_not_served` for the others. Empty serves all three. A value that names none stops the process at startup. |
+| `LISTEN` | no | `:8080` | Bind address, e.g. `:8080` behind a proxy or `:39080` / `:39081` for the split deployment. |
+| `WEB_LISTEN` | no | — | Optional second address the same handler is served on, for a proxy that maps the site domain to its own local port. Empty means "on `LISTEN` as well". |
+| `WEB_ROOT` | no | — | Serve the site from this directory instead of the embedded copy, so the page can be updated without rebuilding the binary. |
 | `LAUNCHER_REPO` | no | `artem205455/Nebula-Launcher` | `owner/name` of the launcher repository. |
 | `LAUNCHER_TAG` | no | `launcher-stable` | The release tag the server reads. |
 | `CLIENT_REPO` | no | `artem205455/Nebula-Client` | `owner/name` of the client repository. |
 | `CLIENT_TAG` | no | `client-stable` | The release tag the server reads. |
+| `INSTALLER_REPO` | no | `artem205455/Nebula-Installer` | `owner/name` of the installer's own repository. |
+| `INSTALLER_TAG` | no | `installer-stable` | The tag holding `NebulaInstaller.exe` and its checksum. |
 | `ASSET_CACHE_TTL` | no | `60s` | How long a resolved asset id is reused. Assets are replaced in place, so a new upload becomes visible within this window. |
 | `GITHUB_TIMEOUT` | no | `30s` | Timeout for the JSON API calls. Streaming has no total timeout. |
 | `STRICT_MANIFEST_URL` | no | `false` | When true, a manifest whose `package.url` is not under `PUBLIC_BASE_URL` is refused instead of logged. |
