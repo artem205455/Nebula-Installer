@@ -1,81 +1,15 @@
 package brandicon
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"image/png"
 	"os"
 )
 
 // Sizes are the frames a Windows icon carries, the sizes Explorer, the taskbar
 // and the Start menu pick from.
 var Sizes = []int{16, 24, 32, 48, 64, 128, 256}
-
-// EncodeICO renders the mark at every size and writes a Windows icon whose
-// frames are PNG compressed, which is what Windows 10 and 11 expect and what
-// keeps a 256 px frame from bloating the executable.
-func (a *Artwork) EncodeICO(sizes []int) ([]byte, error) {
-	if len(sizes) == 0 {
-		return nil, errors.New("icon: at least one size is needed")
-	}
-	frames := make([][]byte, len(sizes))
-	for i, size := range sizes {
-		if size <= 0 || size > 256 {
-			return nil, fmt.Errorf("icon: %d is not a usable icon size", size)
-		}
-		var buf bytes.Buffer
-		if err := png.Encode(&buf, a.Render(size)); err != nil {
-			return nil, err
-		}
-		frames[i] = buf.Bytes()
-	}
-
-	headerSize := 6 + 16*len(sizes)
-	total := headerSize
-	for _, f := range frames {
-		total += len(f)
-	}
-	out := make([]byte, 0, total)
-
-	// ICONDIR: reserved, type 1 (icon), image count.
-	out = append(out, 0, 0, 1, 0, byte(len(sizes)), 0)
-
-	offset := headerSize
-	for i, size := range sizes {
-		// 256 is written as 0 in a byte-sized field; that is the format's rule,
-		// not a mistake.
-		dim := byte(size)
-		if size >= 256 {
-			dim = 0
-		}
-		out = append(out, dim, dim, 0, 0)
-		var plane [4]byte
-		binary.LittleEndian.PutUint16(plane[0:2], 1)  // colour planes
-		binary.LittleEndian.PutUint16(plane[2:4], 32) // bits per pixel
-		out = append(out, plane[:]...)
-
-		var entry [8]byte
-		binary.LittleEndian.PutUint32(entry[0:4], uint32(len(frames[i])))
-		binary.LittleEndian.PutUint32(entry[4:8], uint32(offset))
-		out = append(out, entry[:]...)
-		offset += len(frames[i])
-	}
-	for _, f := range frames {
-		out = append(out, f...)
-	}
-	return out, nil
-}
-
-// EncodePNG renders one square PNG, used as the Wails application icon.
-func (a *Artwork) EncodePNG(size int) ([]byte, error) {
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, a.Render(size)); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
 
 // PEIcons is what a Windows executable carries for its icon.
 type PEIcons struct {

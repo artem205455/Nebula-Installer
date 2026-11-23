@@ -1,150 +1,11 @@
 package brandicon
 
 import (
-	"bytes"
 	"encoding/binary"
-	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
 )
-
-// markPath points at the artwork the installer and the website share.
-const markPath = "../../frontend/dist/logo.svg"
-
-func loadMark(t *testing.T) *Artwork {
-	t.Helper()
-	art, err := LoadSVG(markPath)
-	if err != nil {
-		t.Fatalf("load %s: %v", markPath, err)
-	}
-	return art
-}
-
-func TestParseReadsTheMarksGeometry(t *testing.T) {
-	art := loadMark(t)
-	if art.width != 256 || art.height != 256 {
-		t.Fatalf("viewBox = %gx%g, want 256x256", art.width, art.height)
-	}
-	// The mark is a rounded square, two gradient circles, two strokes and two
-	// dots: seven shapes in document order.
-	if len(art.shapes) != 7 {
-		t.Fatalf("shapes = %d, want 7", len(art.shapes))
-	}
-	gradients := 0
-	for _, s := range art.shapes {
-		if s.fillGrad != nil {
-			gradients++
-		}
-	}
-	if gradients < 2 {
-		t.Fatalf("resolved gradients = %d, want at least 2", gradients)
-	}
-}
-
-func TestRenderKeepsProportionsAndTransparency(t *testing.T) {
-	art := loadMark(t)
-	for _, size := range []int{16, 32, 256} {
-		img := art.Render(size)
-		if img.Bounds().Dx() != size || img.Bounds().Dy() != size {
-			t.Fatalf("%d px render is %v", size, img.Bounds())
-		}
-		// The square has rounded corners, so the corner stays transparent: the
-		// icon must have transparency, not a filled box.
-		if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
-			t.Errorf("%d px: the corner is not transparent (alpha %d)", size, a)
-		}
-		// The middle is the mark itself.
-		_, _, _, a := img.At(size/2, size/2).RGBA()
-		if a == 0 {
-			t.Errorf("%d px: the centre is transparent", size)
-		}
-	}
-}
-
-func TestRenderKeepsTheOriginalColours(t *testing.T) {
-	art := loadMark(t)
-	img := art.Render(256)
-	// The gradient runs from violet to near-black, so the upper-left part of the
-	// circle is brighter than the lower-right one. Checking the relation, not an
-	// exact value, keeps this honest about colour interpolation.
-	_, _, brightBlue, _ := img.At(96, 96).RGBA()
-	_, _, darkBlue, _ := img.At(200, 200).RGBA()
-	if brightBlue == 0 {
-		t.Fatal("the upper-left of the mark is black")
-	}
-	if darkBlue >= brightBlue {
-		t.Fatalf("the gradient is flat or inverted: %d vs %d", darkBlue, brightBlue)
-	}
-}
-
-func TestRenderIsDeterministic(t *testing.T) {
-	art := loadMark(t)
-	if !bytes.Equal(art.Render(48).Pix, art.Render(48).Pix) {
-		t.Fatal("two renders of the same mark differ")
-	}
-}
-
-func TestEncodeICOContainsEveryFrame(t *testing.T) {
-	art := loadMark(t)
-	data, err := art.EncodeICO(Sizes)
-	if err != nil {
-		t.Fatalf("EncodeICO: %v", err)
-	}
-	if binary.LittleEndian.Uint16(data[0:2]) != 0 {
-		t.Error("the reserved field is not zero")
-	}
-	if binary.LittleEndian.Uint16(data[2:4]) != 1 {
-		t.Fatalf("image type = %d, want 1 (icon)", binary.LittleEndian.Uint16(data[2:4]))
-	}
-	count := int(binary.LittleEndian.Uint16(data[4:6]))
-	if count != len(Sizes) {
-		t.Fatalf("frames = %d, want %d", count, len(Sizes))
-	}
-
-	for i := 0; i < count; i++ {
-		entry := data[6+i*16 : 6+(i+1)*16]
-		want := byte(Sizes[i])
-		if Sizes[i] >= 256 {
-			want = 0 // 256 is stored as 0 in a byte field
-		}
-		if entry[0] != want || entry[1] != want {
-			t.Errorf("frame %d is %dx%d, want %d", i, entry[0], entry[1], want)
-		}
-		if binary.LittleEndian.Uint16(entry[4:6]) != 1 {
-			t.Errorf("frame %d has no colour plane", i)
-		}
-		if binary.LittleEndian.Uint16(entry[6:8]) != 32 {
-			t.Errorf("frame %d is not 32-bit", i)
-		}
-		length := binary.LittleEndian.Uint32(entry[8:12])
-		offset := binary.LittleEndian.Uint32(entry[12:16])
-		if int(offset+length) > len(data) {
-			t.Fatalf("frame %d points outside the file", i)
-		}
-		frame := data[offset : offset+length]
-		if !bytes.HasPrefix(frame, []byte{0x89, 'P', 'N', 'G'}) {
-			t.Errorf("frame %d is not a PNG", i)
-		}
-		if _, err := png.Decode(bytes.NewReader(frame)); err != nil {
-			t.Errorf("frame %d does not decode: %v", i, err)
-		}
-	}
-}
-
-func TestEncodePNGIsASquareImage(t *testing.T) {
-	data, err := loadMark(t).EncodePNG(64)
-	if err != nil {
-		t.Fatalf("EncodePNG: %v", err)
-	}
-	img, err := png.Decode(bytes.NewReader(data))
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if img.Bounds().Dx() != 64 || img.Bounds().Dy() != 64 {
-		t.Fatalf("image is %v, want 64x64", img.Bounds())
-	}
-}
 
 func TestInspectPEIconRejectsAFileThatIsNotAnExecutable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "not-an-exe")
@@ -156,28 +17,112 @@ func TestInspectPEIconRejectsAFileThatIsNotAnExecutable(t *testing.T) {
 	}
 }
 
-func TestParsePathFlattensRelativeCubics(t *testing.T) {
-	pts, closed, err := parsePath("M10 10c10 0 20 10 20 20")
+func TestInspectPEIconCountsIconResources(t *testing.T) {
+	icons, err := InspectPEIcon(buildTestPE(t, 1, 7))
 	if err != nil {
-		t.Fatalf("parsePath: %v", err)
+		t.Fatalf("InspectPEIcon: %v", err)
 	}
-	if closed {
-		t.Error("an open path was reported as closed")
+	if icons.Groups != 1 {
+		t.Errorf("icon groups = %d, want 1", icons.Groups)
 	}
-	if len(pts) != 13 {
-		t.Fatalf("points = %d, want 13", len(pts))
+	if icons.Images != 7 {
+		t.Errorf("icon images = %d, want 7", icons.Images)
 	}
-	first, last := pts[0], pts[len(pts)-1]
-	if first.x != 10 || first.y != 10 {
-		t.Errorf("the path starts at %+v, want (10,10)", first)
-	}
-	if last.x != 30 || last.y != 30 {
-		t.Errorf("the path ends at %+v, want (30,30)", last)
+	if !icons.HasIcon() {
+		t.Error("HasIcon() = false for an executable with an icon")
 	}
 }
 
-func TestParseRejectsAnUnsupportedCommand(t *testing.T) {
-	if _, _, err := parsePath("M0 0 A 5 5 0 0 1 10 10"); err == nil {
-		t.Fatal("an unsupported path command was accepted silently")
+// TestInspectPEIconWithoutIcons is the build this check exists to catch: a real
+// executable with a resource directory, but no icon in it. That is what a Wails
+// build without build/windows/icon.ico produces.
+func TestInspectPEIconWithoutIcons(t *testing.T) {
+	icons, err := InspectPEIcon(buildTestPE(t, 0, 0))
+	if err != nil {
+		t.Fatalf("InspectPEIcon: %v", err)
 	}
+	if icons.Groups != 0 || icons.Images != 0 {
+		t.Fatalf("counts = %d groups, %d images, want none", icons.Groups, icons.Images)
+	}
+	if icons.HasIcon() {
+		t.Fatal("HasIcon() = true for an executable without an icon")
+	}
+}
+
+// buildTestPE writes the smallest executable the inspector has to understand: a
+// PE32 header, one .rsrc section and a resource directory holding a version
+// resource — never an icon — plus the icon types the caller asks for. Building
+// it here means the resource walk is covered without a Windows build.
+func buildTestPE(t *testing.T, groups, images int) string {
+	t.Helper()
+
+	const (
+		peOffset    = 0x40
+		optionalSz  = 224
+		sectionAt   = peOffset + 4 + 20 + optionalSz
+		rawAt       = 0x200
+		resourceRVA = 0x1000
+		sectionSize = 0x400
+	)
+
+	data := make([]byte, rawAt+sectionSize)
+
+	// DOS header.
+	copy(data, "MZ")
+	binary.LittleEndian.PutUint32(data[0x3C:], peOffset)
+
+	// PE signature and COFF header.
+	copy(data[peOffset:], "PE\x00\x00")
+	coff := peOffset + 4
+	binary.LittleEndian.PutUint16(data[coff:], 0x014c) // i386
+	binary.LittleEndian.PutUint16(data[coff+2:], 1)    // one section
+	binary.LittleEndian.PutUint16(data[coff+16:], optionalSz)
+	binary.LittleEndian.PutUint16(data[coff+18:], 0x2102) // executable image
+
+	// Optional header with the resource data directory (index 2).
+	opt := coff + 20
+	binary.LittleEndian.PutUint16(data[opt:], 0x10b) // PE32
+	resourceDir := opt + 96 + 2*8
+	binary.LittleEndian.PutUint32(data[resourceDir:], resourceRVA)
+	binary.LittleEndian.PutUint32(data[resourceDir+4:], sectionSize)
+
+	// One section mapping the resource RVA onto the raw data.
+	copy(data[sectionAt:], ".rsrc")
+	binary.LittleEndian.PutUint32(data[sectionAt+8:], sectionSize)  // VirtualSize
+	binary.LittleEndian.PutUint32(data[sectionAt+12:], resourceRVA) // VirtualAddress
+	binary.LittleEndian.PutUint32(data[sectionAt+16:], sectionSize) // SizeOfRawData
+	binary.LittleEndian.PutUint32(data[sectionAt+20:], rawAt)       // PointerToRawData
+
+	// Resource directory. A version resource is always present, so the
+	// directory stays valid even when there is no icon at all.
+	type entry struct {
+		id       uint32
+		children int
+	}
+	entries := []entry{{16, 1}} // RT_VERSION
+	if images > 0 {
+		entries = append(entries, entry{3, images}) // RT_ICON
+	}
+	if groups > 0 {
+		entries = append(entries, entry{14, groups}) // RT_GROUP_ICON
+	}
+
+	res := data[rawAt:]
+	binary.LittleEndian.PutUint16(res[14:], uint16(len(entries)))
+
+	childAt := 0x100
+	for i, e := range entries {
+		at := 16 + i*8
+		binary.LittleEndian.PutUint32(res[at:], e.id)
+		binary.LittleEndian.PutUint32(res[at+4:], uint32(0x80000000|childAt))
+		// A subdirectory whose only field of interest here is its entry count.
+		binary.LittleEndian.PutUint16(res[childAt+14:], uint16(e.children))
+		childAt += 0x40
+	}
+
+	path := filepath.Join(t.TempDir(), "NebulaInstaller.exe")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

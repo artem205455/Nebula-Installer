@@ -757,28 +757,13 @@
     });
   }
 
-  // The logo is frontend/dist/logo.svg, the project's own mark. The fallback below
-  // stays for a build where the file is missing: the window must never render a
-  // broken image, and it must never show a letter in place of the mark.
-  function ensureLogoFallback() {
-    document.querySelectorAll("img.logo").forEach((img) => {
-      const fallback = () => {
-        if (img.dataset.fallbackApplied) return;
-        img.dataset.fallbackApplied = "1";
-        img.src = "logo.svg";
-      };
-      if (img.complete && img.naturalWidth === 0) {
-        fallback();
-        return;
-      }
-      img.addEventListener("error", fallback, { once: true });
-    });
-  }
+  // The mark is frontend/dist/logo.png, the project's own file, embedded as it
+  // is. There is nothing to fall back to and nothing to re-encode: the image is
+  // served straight from the frontend folder.
 
   async function boot() {
     const startedAt = Date.now();
     applyI18n();
-    ensureLogoFallback();
     wire();
 
     if (!(await waitForBridge(4000))) {
