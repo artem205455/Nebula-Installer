@@ -33,7 +33,9 @@ func main() {
 		MaxHeight:        config.WindowHeight,
 		DisableResize:    true,
 		Frameless:        true,
-		BackgroundColour: &options.RGBA{R: 11, G: 11, B: 16, A: 255},
+		// #0A0E16 — the site's background, so the frameless window edge matches
+		// the page the webview paints.
+		BackgroundColour: &options.RGBA{R: 10, G: 14, B: 22, A: 255},
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

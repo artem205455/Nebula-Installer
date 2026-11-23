@@ -105,7 +105,7 @@ These are integration points, deliberately isolated:
 ├── wails.json                   Wails project config (no Node build step)
 ├── frontend/dist/               Hand written HTML/CSS/JS, embedded as is
 │   ├── index.html               Splash, welcome, settings, installing, done, error
-│   ├── styles.css               Dark surface, the mark's violet accent (#8B5CF6)
+│   ├── styles.css               Dark graphite surface, the site's blue accents
 │   ├── app.js                   Bindings, events, i18n (ru/en), design mock
 │   └── logo.svg                 The Nebula mark, byte for byte the project's own
 ├── internal/
