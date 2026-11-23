@@ -81,8 +81,15 @@ type routeInfo struct {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	routes := make([]routeInfo, 0, 2)
+	routes := make([]routeInfo, 0, 5)
 	for _, component := range s.cfg.components() {
+		if component.Name == "installer" {
+			routes = append(routes,
+				routeInfo{Path: "/installer/stable/NebulaInstaller.exe", Component: "installer", Repository: component.Repo, Tag: component.Tag, ContentType: "application/octet-stream"},
+				routeInfo{Path: "/installer/stable/NebulaInstaller.exe.sha256", Component: "installer", Repository: component.Repo, Tag: component.Tag, ContentType: "text/plain; charset=utf-8"},
+			)
+			continue
+		}
 		routes = append(routes, routeInfo{
 			Path:        "/" + component.Name + "/stable/" + component.ManifestName,
 			Component:   component.Name,
@@ -96,7 +103,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"version":        s.cfg.Version,
 		"serveComponent": s.cfg.servedLabel(),
 		"routes":         routes,
-		"note":           "versioned packages are served at the same prefix, named by their release asset",
+		"note":           "installer, launcher and client assets are streamed from private GitHub releases",
 	})
 }
 
@@ -107,6 +114,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"publicBaseURL":   s.cfg.PublicBaseURL,
 		"serveComponent":  s.cfg.servedLabel(),
 		"tokenConfigured": s.cfg.Token != "",
+		"installer": map[string]string{"repo": s.cfg.Installer.Repo, "tag": s.cfg.Installer.Tag},
 		"launcher": map[string]string{
 			"repo": s.cfg.Launcher.Repo,
 			"tag":  s.cfg.Launcher.Tag,
@@ -129,12 +137,11 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		s.writeError(w, r, newError(CodeNotFound,
 			"unknown component "+strconv.Quote(r.PathValue("component"))+
-				"; this server serves the launcher and the client", nil))
+				"; this server serves the installer, launcher and client", nil))
 		return
 	}
-	// One process per component is the deployed shape: the client's port must
-	// never answer for the launcher, or a wrong PUBLIC_BASE_URL in a launcher
-	// release would quietly install the wrong thing.
+	// SERVE_COMPONENT is normally empty, so one listener serves all three components.
+	// It can be restricted for isolated tests or deployments.
 	if !s.cfg.Serves(component.Name) {
 		s.writeError(w, r, newError(CodeNotServed, fmt.Sprintf(
 			"this instance serves the %s only; the %s has its own port",
@@ -186,6 +193,12 @@ const (
 // GitHub asset reader: only the manifest and the component's own packages are
 // reachable.
 func allowedAsset(component Component, name string) (string, bool) {
+	if component.Name == "installer" {
+		if name == "NebulaInstaller.exe" || name == "NebulaInstaller.exe.sha256" {
+			return kindPackage, true
+		}
+		return "", false
+	}
 	if name == component.ManifestName {
 		return kindManifest, true
 	}
@@ -381,7 +394,7 @@ func (s *Server) servePackage(w http.ResponseWriter, r *http.Request, component 
 
 	if r.Method == http.MethodHead {
 		size := asset.Size
-		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Type", assetContentType(asset.Name))
 		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 		w.Header().Set("Accept-Ranges", "bytes")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", asset.Name))
@@ -416,7 +429,7 @@ func (s *Server) servePackage(w http.ResponseWriter, r *http.Request, component 
 	if w.Header().Get("Accept-Ranges") == "" {
 		w.Header().Set("Accept-Ranges", "bytes")
 	}
-	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Type", assetContentType(asset.Name))
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", asset.Name))
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -434,6 +447,19 @@ func (s *Server) servePackage(w http.ResponseWriter, r *http.Request, component 
 // stream copies the asset to the client with a fixed buffer and a periodic
 // flush. Nothing is buffered beyond one chunk, so memory per download is flat
 // and the transfer runs at whatever the client's line allows.
+func assetContentType(name string) string {
+	switch {
+	case strings.EqualFold(name, "NebulaInstaller.exe"):
+		return "application/vnd.microsoft.portable-executable"
+	case strings.EqualFold(name, "NebulaInstaller.exe.sha256"):
+		return "text/plain; charset=utf-8"
+	case strings.HasSuffix(strings.ToLower(name), ".zip"):
+		return "application/zip"
+	default:
+		return "application/octet-stream"
+	}
+}
+
 func stream(w http.ResponseWriter, src io.Reader) error {
 	flusher, _ := w.(http.Flusher)
 	buf := make([]byte, copyBuffer)

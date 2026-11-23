@@ -4,14 +4,9 @@ name: Release installer
 # its own release workflow in its own repository, and the client has one in its
 # own repository. The three releases move independently.
 #
-# The installer is downloaded by players, so it is published to the public
-# releases repository (the source repositories are private):
-#   https://github.com/<RELEASES_REPO>/releases/download/installer-stable/NebulaInstaller.exe
-#
-# Required configuration:
-#   var     LAUNCHER_MANIFEST_URL   public https URL of launcher-manifest.json
-#   secret  RELEASES_TOKEN          PAT with contents:write on RELEASES_REPO
-#   var     RELEASES_REPO           the public releases repository
+# The installer is published to this private repository's installer-stable
+# release. The unified Go server streams it to players without exposing GitHub.
+# The launcher manifest URL is baked into the installer at build time.
 on:
   push:
     tags: ["v*"]
@@ -51,7 +46,7 @@ jobs:
       - name: Check the release configuration
         shell: bash
         env:
-          LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
+          LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json
         run: |
           set -euo pipefail
           if [ -z "${LAUNCHER_MANIFEST_URL:-}" ]; then
@@ -62,7 +57,7 @@ jobs:
       - name: Build the installer
         shell: bash
         env:
-          LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
+          LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json
         run: |
           set -euo pipefail
           ldflags="-s -w -X github.com/nebula-client/installer/internal/config.ManifestURL=${LAUNCHER_MANIFEST_URL}"

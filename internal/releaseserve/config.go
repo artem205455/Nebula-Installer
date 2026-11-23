@@ -14,10 +14,11 @@ import (
 // The names are not invented here — they are what the release workflows publish
 // and what the installer and the launcher ask for:
 //
-//	Nebula-Launcher @ launcher-stable : launcher-manifest.json, nebula-launcher-<v>.zip
-//	Nebula-Client   @ client-stable   : client-manifest.json,  nebula-client-<v>.zip
+//	Nebula-Installer @ installer-stable : NebulaInstaller.exe (+ checksum)
+//	Nebula-Launcher  @ launcher-stable  : launcher-manifest.json, nebula-launcher-<v>.zip
+//	Nebula-Client    @ client-stable    : client-manifest.json, nebula-client-<v>.zip
 type Component struct {
-	// Name is the path segment: "launcher" or "client".
+	// Name is the path segment: "installer", "launcher" or "client".
 	Name string
 	// Repo is "owner/name" on GitHub.
 	Repo string
@@ -45,8 +46,9 @@ type Config struct {
 	// — set it so neither port can ever hand out the other component's release.
 	ServeComponent string
 
-	Launcher Component
-	Client   Component
+	Installer Component
+	Launcher  Component
+	Client    Component
 
 	// AssetCacheTTL is how long a resolved asset id is reused. Release assets
 	// are replaced in place (--clobber), so a short TTL is what makes a new
@@ -74,6 +76,11 @@ func FromEnv(version string) Config {
 		// The empty default is deliberate: one process serves both components
 		// unless an operator splits them across ports.
 		ServeComponent: strings.ToLower(strings.TrimSpace(os.Getenv("SERVE_COMPONENT"))),
+		Installer: Component{
+			Name: "installer",
+			Repo: envString("INSTALLER_REPO", "artem205455/Nebula-Installer"),
+			Tag:  envString("INSTALLER_TAG", "installer-stable"),
+		},
 		Launcher: Component{
 			Name:         "launcher",
 			Repo:         envString("LAUNCHER_REPO", "artem205455/Nebula-Launcher"),
@@ -96,6 +103,8 @@ func FromEnv(version string) Config {
 // Component returns the component for a path segment.
 func (c Config) Component(name string) (Component, bool) {
 	switch strings.ToLower(strings.TrimSpace(name)) {
+	case c.Installer.Name:
+		return c.Installer, true
 	case c.Launcher.Name:
 		return c.Launcher, true
 	case c.Client.Name:
@@ -115,10 +124,10 @@ func (c Config) Serves(name string) bool {
 	return strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(c.ServeComponent))
 }
 
-// components returns the components this instance answers for, launcher first.
+// components returns the components this instance answers for.
 func (c Config) components() []Component {
-	out := make([]Component, 0, 2)
-	for _, component := range []Component{c.Launcher, c.Client} {
+	out := make([]Component, 0, 3)
+	for _, component := range []Component{c.Installer, c.Launcher, c.Client} {
 		if c.Serves(component.Name) {
 			out = append(out, component)
 		}
@@ -140,12 +149,12 @@ func (c Config) servedLabel() string {
 // missing and the rest of Valid is deliberately soft.
 func (c Config) ValidateServeComponent() error {
 	switch strings.ToLower(strings.TrimSpace(c.ServeComponent)) {
-	case "", c.Launcher.Name, c.Client.Name:
+	case "", c.Installer.Name, c.Launcher.Name, c.Client.Name:
 		return nil
 	default:
 		return newError(CodeNotConfigured, fmt.Sprintf(
-			"SERVE_COMPONENT must be empty, %q or %q, got %q",
-			c.Launcher.Name, c.Client.Name, c.ServeComponent), nil)
+			"SERVE_COMPONENT must be empty, %q, %q or %q, got %q",
+			c.Installer.Name, c.Launcher.Name, c.Client.Name, c.ServeComponent), nil)
 	}
 }
 
@@ -157,6 +166,8 @@ func (c Config) ValidateServeComponent() error {
 // component, and it would look identical on screen. Checking it at startup turns
 // that into a refusal to run rather than a release nobody can download.
 func (c Config) ValidateNames() error {
+	// The installer release contains a binary and checksum, not a signed
+	// component manifest. Its asset names are validated by allowedAsset.
 	for _, component := range []Component{c.Launcher, c.Client} {
 		name := component.ManifestName
 		if cleaned, removed := canonicalName(name); len(removed) > 0 || cleaned != name {
@@ -181,7 +192,7 @@ func (c Config) ValidateNames() error {
 func (c Config) Valid() error {
 	if strings.TrimSpace(c.Token) == "" {
 		return newError(CodeNotConfigured,
-			"GITHUB_TOKEN is not set, so the private release repositories cannot be read", nil)
+			"GITHUB_TOKEN is not set, so the three private release repositories cannot be read", nil)
 	}
 	if err := c.ValidateServeComponent(); err != nil {
 		return err
@@ -189,7 +200,7 @@ func (c Config) Valid() error {
 	if err := c.ValidateNames(); err != nil {
 		return err
 	}
-	for _, component := range []Component{c.Launcher, c.Client} {
+	for _, component := range []Component{c.Installer, c.Launcher, c.Client} {
 		if !strings.Contains(component.Repo, "/") {
 			return newError(CodeNotConfigured,
 				"repository for "+component.Name+" must be owner/name, got "+strconv.Quote(component.Repo), nil)
