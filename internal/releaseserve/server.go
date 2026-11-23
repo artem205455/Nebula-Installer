@@ -186,7 +186,7 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	kind, ok := allowedAsset(component, name)
 	if !ok {
-		s.writeError(w, r, newError(CodeNotFound, notAnAsset(component, name)))
+		s.writeError(w, r, newError(CodeNotFound, notAnAsset(component, name), nil))
 		return
 	}
 	asset, err := s.resolve(r.Context(), component, name)
