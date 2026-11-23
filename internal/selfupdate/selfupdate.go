@@ -116,6 +116,11 @@ func Newer(current string, info *Info) bool {
 	if latest == "" || latest == current {
 		return false
 	}
+	if strings.TrimSpace(current) == "" {
+		// A build that does not know its own version cannot compare itself to
+		// anything, so the published installer is offered instead of hidden.
+		return true
+	}
 	return version.AtLeast(latest, current)
 }
 
