@@ -33,9 +33,14 @@ type Config struct {
 	// Listen is the address to bind, e.g. ":8080".
 	Listen string
 	// PublicBaseURL is the HTTPS address clients use, e.g.
-	// "https://nebula.example.com". It is used to check that a published
-	// manifest points at this server, and appears in /healthz.
+	// "https://installer.nebula.xyz.ci". It is used to check that a published
+	// manifest points at this server, appears in /healthz, and is what the route
+	// list reports for the installer download.
 	PublicBaseURL string
+	// SiteURL is the public address of the website, e.g. "https://nebula.xyz.ci".
+	// It is reported by /healthz and /api; the page itself is served by this
+	// process, so the two names can share one deployment.
+	SiteURL string
 	// Token is the GitHub PAT. It never leaves the server.
 	Token string
 	// APIBase is the GitHub API root, for GitHub Enterprise or tests.
@@ -64,13 +69,29 @@ type Config struct {
 	Version string
 }
 
+// Production addresses. They are defaults only — every deployment can override
+// them — but they are the values the installer, the launcher and the release
+// workflows are built with, so having them here keeps a server started without
+// an environment file from reporting an empty address.
+const (
+	DefaultPublicBaseURL = "https://installer.nebula.xyz.ci"
+	DefaultSiteURL       = "https://nebula.xyz.ci"
+
+	// InstallerAsset and InstallerChecksum are the two files the installer's
+	// release publishes. The server serves exactly these and nothing else from
+	// that repository.
+	InstallerAsset    = "NebulaInstaller.exe"
+	InstallerChecksum = InstallerAsset + ".sha256"
+)
+
 // FromEnv reads the configuration. A missing token is not fatal: the server
 // starts, /healthz says so, and every release request answers 503 with a clear
 // message, which is easier to diagnose than a crash loop.
 func FromEnv(version string) Config {
 	return Config{
 		Listen:        envString("LISTEN", ":8080"),
-		PublicBaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")), "/"),
+		PublicBaseURL: strings.TrimRight(envString("PUBLIC_BASE_URL", DefaultPublicBaseURL), "/"),
+		SiteURL:       strings.TrimRight(envString("SITE_URL", DefaultSiteURL), "/"),
 		Token:         strings.TrimSpace(os.Getenv("GITHUB_TOKEN")),
 		APIBase:       strings.TrimRight(envString("GITHUB_API", "https://api.github.com"), "/"),
 		// The empty default is deliberate: one process serves both components
@@ -98,6 +119,18 @@ func FromEnv(version string) Config {
 		StrictManifestURL: envBool("STRICT_MANIFEST_URL", false),
 		Version:           version,
 	}
+}
+
+// InstallerURL is the public address of the Windows installer. It is built from
+// PublicBaseURL so the route list, the page link and the configuration can never
+// disagree about the host or leak an internal port.
+func (c Config) InstallerURL() string {
+	return c.PublicBaseURL + "/" + c.Installer.Name + "/stable/" + InstallerAsset
+}
+
+// InstallerChecksumURL is the public address of the installer's checksum file.
+func (c Config) InstallerChecksumURL() string {
+	return c.PublicBaseURL + "/" + c.Installer.Name + "/stable/" + InstallerChecksum
 }
 
 // Component returns the component for a path segment.
@@ -208,6 +241,12 @@ func (c Config) Valid() error {
 		if strings.TrimSpace(component.Tag) == "" {
 			return newError(CodeNotConfigured, "release tag for "+component.Name+" is empty", nil)
 		}
+	}
+	if strings.TrimSpace(c.PublicBaseURL) == "" {
+		// Without it a published manifest cannot be checked and the route list
+		// would advertise a relative installer URL that leads nowhere.
+		return newError(CodeNotConfigured,
+			"PUBLIC_BASE_URL is empty, so clients would be given an address the server cannot vouch for", nil)
 	}
 	return nil
 }

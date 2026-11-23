@@ -1,6 +1,11 @@
 // Command nebula-server serves the Nebula website and all private release
-// assets from one Go process. The website listens on WEB_LISTEN; the installer,
-// launcher and client distribution API share LISTEN.
+// assets from one Go process: the two signed manifests and packages, and the
+// Windows installer with its checksum.
+//
+// The site is served by the same handler as the releases, so a single listener
+// answers `/`, `/api`, `/healthz` and every download. WEB_LISTEN adds a second
+// listener for a deployment that maps the site domain to another local address;
+// it is empty by default and no extra port is invented for it.
 package main
 
 import (
@@ -13,14 +18,14 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/nebula-client/installer/internal/releaseserve"
-	nebulaweb "github.com/nebula-client/installer/internal/web"
 )
 
-var version = "1.1.0"
+var version = "1.2.0"
 
 func main() {
 	listen := flag.String("listen", "", "distribution address, overrides LISTEN")
@@ -36,20 +41,14 @@ func main() {
 
 	cfg := releaseserve.FromEnv(version)
 	if strings.TrimSpace(*listen) != "" {
-		cfg.Listen = *listen
+		cfg.Listen = strings.TrimSpace(*listen)
 	}
+	webAddr := strings.TrimSpace(os.Getenv("WEB_LISTEN"))
 	if strings.TrimSpace(*webListen) != "" {
-		*webListen = strings.TrimSpace(*webListen)
-	}
-	webAddr := envString("WEB_LISTEN", ":39082")
-	if strings.TrimSpace(*webListen) != "" {
-		webAddr = *webListen
+		webAddr = strings.TrimSpace(*webListen)
 	}
 	if *printConfig {
-		fmt.Printf("distributionListen=%s\nwebsiteListen=%s\npublicBaseURL=%s\nserveComponent=%s\ntoken=%s\ninstaller=%s@%s\nlauncher=%s@%s\nclient=%s@%s\n",
-			cfg.Listen, webAddr, cfg.PublicBaseURL, serving(cfg.ServeComponent), described(cfg.Token),
-			cfg.Installer.Repo, cfg.Installer.Tag, cfg.Launcher.Repo, cfg.Launcher.Tag,
-			cfg.Client.Repo, cfg.Client.Tag)
+		printConfiguration(cfg, webAddr)
 		return
 	}
 	if err := cfg.ValidateServeComponent(); err != nil {
@@ -64,28 +63,33 @@ func main() {
 		logger.Warn("GITHUB_TOKEN is missing: private installer, launcher and client releases will return 503")
 	}
 
-	distribution := &http.Server{
-		Addr: cfg.Listen, Handler: releaseserve.New(cfg, logger).Handler(),
-		ReadHeaderTimeout: 15 * time.Second, ReadTimeout: 30 * time.Second,
-		WriteTimeout: 0, IdleTimeout: 120 * time.Second,
+	handler := releaseserve.New(cfg, logger).Handler()
+
+	// One handler, one or two listeners. The site lives on both, so whichever
+	// hostname a proxy sends here answers with the page as well as the routes.
+	addresses := []string{cfg.Listen}
+	if webAddr != "" && webAddr != cfg.Listen {
+		addresses = append(addresses, webAddr)
 	}
-	website := &http.Server{
-		Addr: webAddr, Handler: securityHeaders(nebulaweb.Handler()),
-		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 15 * time.Second,
-		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
+	servers := make([]*http.Server, 0, len(addresses))
+	for _, addr := range addresses {
+		servers = append(servers, newHTTPServer(addr, handler))
 	}
 
-	errs := make(chan error, 2)
-	start := func(name string, server *http.Server) {
-		go func() {
-			logger.Info("Nebula endpoint listening", "name", name, "addr", server.Addr, "version", version)
+	errs := make(chan error, len(servers))
+	var wg sync.WaitGroup
+	for i := range servers {
+		wg.Add(1)
+		go func(addr string, server *http.Server) {
+			defer wg.Done()
+			logger.Info("Nebula endpoint listening",
+				"addr", addr, "version", version,
+				"site", cfg.SiteURL, "installer", cfg.InstallerURL())
 			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errs <- fmt.Errorf("%s endpoint: %w", name, err)
+				errs <- fmt.Errorf("%s endpoint: %w", addr, err)
 			}
-		}()
+		}(addresses[i], servers[i])
 	}
-	start("distribution", distribution)
-	start("website", website)
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
@@ -96,30 +100,54 @@ func main() {
 		logger.Error("endpoint stopped", "error", err)
 	}
 
+	// A download in flight gets a moment to finish; new connections stop at once.
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	for _, server := range []*http.Server{website, distribution} {
+	for _, server := range servers {
 		if err := server.Shutdown(ctx); err != nil {
 			logger.Warn("graceful shutdown incomplete", "addr", server.Addr, "error", err)
 			_ = server.Close()
 		}
 	}
+	wg.Wait()
 }
 
-func securityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		next.ServeHTTP(w, r)
-	})
-}
-
-func envString(name, fallback string) string {
-	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
-		return value
+// newHTTPServer builds a listener with the timeouts this server wants: a long
+// package download must never hit a write timeout, but a stalled request must.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 15 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		// No WriteTimeout: a package download is as long as the player's line
+		// takes. Idle connections are still bounded below.
+		WriteTimeout: 0,
+		IdleTimeout:  120 * time.Second,
 	}
-	return fallback
+}
+
+// printConfiguration writes the resolved settings for an operator to read before
+// starting the service. It never prints the token, only whether it is configured.
+func printConfiguration(cfg releaseserve.Config, webAddr string) {
+	fmt.Printf("distributionListen=%s\nwebsiteListen=%s\npublicBaseURL=%s\nsiteURL=%s\n"+
+		"installerURL=%s\ninstallerChecksumURL=%s\nserveComponent=%s\ntoken=%s\n"+
+		"installer=%s@%s\nlauncher=%s@%s\nclient=%s@%s\n"+
+		"assetCacheTTL=%s\ngithubTimeout=%s\nstrictManifest=%t\n",
+		cfg.Listen, orNone(webAddr), cfg.PublicBaseURL, cfg.SiteURL,
+		cfg.InstallerURL(), cfg.InstallerChecksumURL(), serving(cfg.ServeComponent), described(cfg.Token),
+		cfg.Installer.Repo, cfg.Installer.Tag,
+		cfg.Launcher.Repo, cfg.Launcher.Tag,
+		cfg.Client.Repo, cfg.Client.Tag,
+		cfg.AssetCacheTTL, cfg.APITimeout, cfg.StrictManifestURL)
+}
+
+// orNone renders an optional address so a blank value is unambiguous.
+func orNone(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "none (served on distributionListen)"
+	}
+	return value
 }
 
 func newLogger() *slog.Logger {
@@ -130,21 +158,35 @@ func newLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 }
 
+// described renders a secret as "configured (N bytes)" or "missing".
 func described(secret string) string {
-	if strings.TrimSpace(secret) == "" { return "missing" }
+	if strings.TrimSpace(secret) == "" {
+		return "missing"
+	}
 	return fmt.Sprintf("configured (%d bytes)", len(secret))
 }
 
+// serving names what an instance answers for, in one word.
 func serving(component string) string {
-	if strings.TrimSpace(component) == "" { return "installer+launcher+client" }
+	if strings.TrimSpace(component) == "" {
+		return "installer+launcher+client"
+	}
 	return strings.ToLower(strings.TrimSpace(component))
 }
 
+// probe asks a running server whether it is healthy, for container health checks
+// without curl in the image.
 func probe(url string, logger *slog.Logger) int {
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Get(url)
-	if err != nil { logger.Error("healthcheck failed", "url", url, "error", err); return 1 }
+	if err != nil {
+		logger.Error("healthcheck failed", "url", url, "error", err)
+		return 1
+	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK { logger.Error("healthcheck failed", "url", url, "status", resp.StatusCode); return 1 }
+	if resp.StatusCode != http.StatusOK {
+		logger.Error("healthcheck failed", "url", url, "status", resp.StatusCode)
+		return 1
+	}
 	return 0
 }

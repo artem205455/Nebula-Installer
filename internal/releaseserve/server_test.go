@@ -561,13 +561,22 @@ func TestAssetResolutionIsCached(t *testing.T) {
 
 func TestIndexListsTheRoutes(t *testing.T) {
 	s := newTestServer(t, nil)
-	resp, body := get(t, s.http.URL+"/", nil)
+	resp, body := get(t, s.http.URL+"/api", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
-	if !strings.Contains(string(body), "/launcher/stable/launcher-manifest.json") ||
-		!strings.Contains(string(body), "/client/stable/client-manifest.json") {
-		t.Fatalf("index does not list both manifests: %s", body)
+	for _, want := range []string{
+		"/installer/stable/NebulaInstaller.exe",
+		"/installer/stable/NebulaInstaller.exe.sha256",
+		"/launcher/stable/launcher-manifest.json",
+		"/client/stable/client-manifest.json",
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("the route list does not mention %q: %s", want, body)
+		}
+	}
+	if !strings.Contains(string(body), "application/vnd.microsoft.portable-executable") {
+		t.Fatalf("the route list reports the wrong type for the installer: %s", body)
 	}
 }
 
@@ -659,7 +668,7 @@ func TestClientInstanceServesOnlyTheClient(t *testing.T) {
 
 	// The index and /healthz say what this instance is, so two units on two
 	// ports can be told apart without reading the environment.
-	_, index := get(t, s.http.URL+"/", nil)
+	_, index := get(t, s.http.URL+"/api", nil)
 	if strings.Contains(string(index), "/launcher/stable/") {
 		t.Fatalf("the client's instance advertises the launcher route: %s", index)
 	}
