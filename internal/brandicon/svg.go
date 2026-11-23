@@ -100,7 +100,6 @@ func LoadSVG(path string) (*Artwork, error) {
 // ParseSVG parses the subset of SVG the mark is drawn with.
 func ParseSVG(data []byte) (*Artwork, error) {
 	art := &Artwork{width: 256, height: 256}
-	gradients := make(map[string]*gradient)
 	pending := make(map[string]*gradient)
 
 	dec := xml.NewDecoder(bytes.NewReader(data))
