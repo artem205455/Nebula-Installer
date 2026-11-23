@@ -158,6 +158,21 @@ jobs:
         shell: bash
         run: go mod tidy
 
+      # The Windows-only packages are compiled and exercised here: this is the
+      # only runner where the registry entry, the .lnk files, the disk probe and
+      # the PE resource reader can actually run.
+      - name: Test the Windows-only code
+        shell: bash
+        run: go test -count=1 ./internal/uninstall ./internal/shortcut ./internal/paths ./internal/brandicon
+
+      # The executable's icon comes from the project's own mark, not from the
+      # framework's default: the SVG is rasterised into build/appicon.png and
+      # build/windows/icon.ico, which is where wails build looks for the Windows
+      # icon. Generating it here keeps the artwork single-sourced.
+      - name: Generate the Windows icon from the mark
+        shell: bash
+        run: go run ./cmd/nebula-brandicon -svg frontend/dist/logo.svg -out-dir build
+
       # The launcher manifest URL is baked in at build time. CI builds with the
       # configured URL when the variable exists and falls back to the built-in
       # default otherwise, so an ordinary build stays verifiable; a *release*
@@ -191,6 +206,14 @@ jobs:
           fi
           sha256sum "$exe" > "$exe.sha256"
           cat "$exe.sha256"
+
+      # Proves the icon is inside the executable as a Windows resource, not only
+      # in the webview: the PE resource directory must carry an icon group and
+      # its images. A build that only shows the mark inside the window fails
+      # here.
+      - name: Verify the icon inside the EXE
+        shell: bash
+        run: go run ./cmd/nebula-brandicon -verify-pe build/bin/NebulaInstaller.exe
 
       # The distribution server is a plain Go binary with no cgo and no
       # dependencies, so both targets build here and ship as one ZIP artifact.

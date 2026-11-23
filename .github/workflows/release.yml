@@ -54,6 +54,12 @@ jobs:
             exit 1
           fi
 
+      # The released EXE carries the project's own mark, rasterised at build time
+      # from frontend/dist/logo.svg.
+      - name: Generate the Windows icon from the mark
+        shell: bash
+        run: go run ./cmd/nebula-brandicon -svg frontend/dist/logo.svg -out-dir build
+
       - name: Build the installer
         shell: bash
         env:
@@ -71,6 +77,8 @@ jobs:
           fi
           sha256sum "$exe" > "$exe.sha256"
           cat "$exe.sha256"
+          # Never publish an executable whose icon is the framework default.
+          go run ./cmd/nebula-brandicon -verify-pe "$exe"
 
       # The installer itself stays in this private repository; the website serves
       # NebulaInstaller.exe, and the releases page is where it is picked from.
