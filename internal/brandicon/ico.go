@@ -379,12 +379,19 @@ func absDiff(a, b uint32) int64 {
 // resourceDirEntry is one entry of a resource directory: its id, and the file
 // offset of the subdirectory below it, or zero when the entry is data.
 type resourceDirEntry struct {
-	id    uint32
+	id uint32
+	// child is the absolute file offset of this entry's subdirectory, or zero
+	// when the entry is a leaf.
 	child int
+	// data is the absolute file offset of a leaf's data entry — an RVA and a
+	// size — and zero for a subdirectory.
+	data int
 }
 
-// readResourceDir lists one resource directory.
-func readResourceDir(data []byte, offset int) ([]resourceDirEntry, error) {
+// readResourceDir lists one resource directory. Subdirectory offsets in a PE
+// resource tree are relative to the start of the resource directory, not to the
+// directory that holds the entry, so the root offset is carried along.
+func readResourceDir(data []byte, offset, root int) ([]resourceDirEntry, error) {
 	if offset < 0 || offset+16 > len(data) {
 		return nil, errors.New("a resource directory is truncated")
 	}
@@ -403,7 +410,9 @@ func readResourceDir(data []byte, offset int) ([]resourceDirEntry, error) {
 		entry := resourceDirEntry{id: binary.LittleEndian.Uint32(data[at : at+4])}
 		child := binary.LittleEndian.Uint32(data[at+4 : at+8])
 		if child&0x80000000 != 0 {
-			entry.child = offset + int(child&0x7fffffff)
+			entry.child = root + int(child&0x7fffffff)
+		} else {
+			entry.data = root + int(child)
 		}
 		out = append(out, entry)
 	}
@@ -432,7 +441,7 @@ func iconImagesFromPE(data []byte) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	types, err := readResourceDir(data, root)
+	types, err := readResourceDir(data, root, root)
 	if err != nil {
 		return nil, err
 	}
@@ -443,7 +452,7 @@ func iconImagesFromPE(data []byte) ([][]byte, error) {
 		if kind.id != rtIcon || kind.child == 0 {
 			continue
 		}
-		names, err := readResourceDir(data, kind.child)
+		names, err := readResourceDir(data, kind.child, root)
 		if err != nil {
 			continue
 		}
@@ -451,17 +460,17 @@ func iconImagesFromPE(data []byte) ([][]byte, error) {
 			if name.child == 0 {
 				continue
 			}
-			langs, err := readResourceDir(data, name.child)
+			langs, err := readResourceDir(data, name.child, root)
 			if err != nil {
 				continue
 			}
 			for _, lang := range langs {
 				// The leaf is a data entry: RVA, size, code page, reserved.
-				if lang.child == 0 || lang.child+16 > len(data) {
+				if lang.data == 0 || lang.data+16 > len(data) {
 					continue
 				}
-				rva := binary.LittleEndian.Uint32(data[lang.child : lang.child+4])
-				size := int(binary.LittleEndian.Uint32(data[lang.child+4 : lang.child+8]))
+				rva := binary.LittleEndian.Uint32(data[lang.data : lang.data+4])
+				size := int(binary.LittleEndian.Uint32(data[lang.data+4 : lang.data+8]))
 				at, err := rvaToOffset(data, sectionTable, sectionCount, rva)
 				if err != nil || size <= 0 || at+size > len(data) {
 					continue
