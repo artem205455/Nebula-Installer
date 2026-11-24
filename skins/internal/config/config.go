@@ -117,7 +117,7 @@ func FromEnv(version string) (Config, error) {
 // Validate refuses a configuration that would be unsafe or unusable.
 func (c Config) Validate() error {
 	if strings.TrimSpace(c.DSN) == "" {
-		return fmt.Errorf("%s is not set: the database is required (see skins/.env.example)", EnvDSN)
+		return fmt.Errorf("%s is not set: the database is required (see skins/skins.env.example)", EnvDSN)
 	}
 	if !strings.Contains(c.DSN, "@") || !strings.Contains(c.DSN, "/") {
 		return fmt.Errorf("%s is not a MySQL DSN (user:password@tcp(host:port)/database)", EnvDSN)

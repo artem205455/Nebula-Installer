@@ -13,7 +13,6 @@ secrets/
 .env
 .env.*
 !/server/.env.example
-!/skins/.env.example
 
 # The operator's environment files (the *.example files are committed, and are
 # the only ones with a placeholder instead of a token)

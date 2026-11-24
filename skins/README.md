@@ -24,7 +24,7 @@ skins/
 │   └── store/               the MySQL pool, the migrations, the rows
 ├── deploy/mysql/init.sql    the local container's database and user
 ├── docker-compose.yml       a local MySQL for development and tests
-└── .env.example             every variable, with no real secret
+└── skins.env.example        every variable, with no real secret
 ```
 
 ## What it does
@@ -131,7 +131,7 @@ ever believed. The tests use a mock that lives in a `_test.go` file only.
 ## Run it locally
 
 ```bash
-cp skins/.env.example skins/.env    # fill in SKINS_DSN; nothing else is a secret
+cp skins/skins.env.example skins/.env    # fill in SKINS_DSN; nothing else is a secret
 docker compose -f skins/docker-compose.yml up -d mysql
 go run ./skins/cmd/nebula-skins -print-config   # what the service resolved, without the password
 go run ./skins/cmd/nebula-skins
@@ -148,8 +148,12 @@ prune of the expired attempts, closes the pool and exits.
 
 ## Configuration
 
-Every variable is in [`.env.example`](.env.example). The only secret is the
-password inside `SKINS_DSN`; nothing else is one, and no secret is committed.
+Every variable is in [`skins.env.example`](skins.env.example). The only secret is
+the password inside `SKINS_DSN`; nothing else is one, and no secret is committed.
+The example is not named `.env.example`, because `.gitignore` ignores every
+`.env.*` — the repository's own convention for an example is `NAME.env.example`,
+as in `server/env/client.env.example`, so the file a fresh clone needs is the
+file Git keeps.
 
 `-print-config` and the startup log print the DSN as `nebula:***@tcp(…)`, so a
 report or a log never carries the password.
