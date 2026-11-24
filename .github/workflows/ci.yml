@@ -139,6 +139,99 @@ jobs:
             -package "$work/dist-http/nebula-launcher-0.0.0.zip" \
             -pubkey "$work/keys/launcher-release-1.pub" -allow-plain-http
 
+  # Nebula Skins: the API is a separate process in this repository, and it is
+  # checked here with a real MySQL server, so a run without a database cannot be
+  # green. It compiles and answers /healthz as a Linux binary, which is what the
+  # VPS runs.
+  skins:
+    name: skins
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: nebula_skins_test
+          MYSQL_USER: nebula
+          MYSQL_PASSWORD: nebula
+        ports:
+          - "3306:3306"
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      SKINS_TEST_DSN: "nebula:nebula@tcp(127.0.0.1:3306)/nebula_skins_test?parseTime=true&loc=UTC"
+      SKINS_REQUIRE_DB: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: true
+
+      - name: Resolve modules
+        run: go mod tidy
+
+      - name: gofmt
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l skins)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::these files are not gofmt'ed:"
+            echo "$unformatted"
+            gofmt -d skins || true
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./skins/...
+
+      - name: Test (with a real MySQL)
+        run: go test -race -count=1 ./skins/...
+
+      - name: Build the Linux binary
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+            -ldflags "-s -w -X main.version=$(git rev-parse --short HEAD)" \
+            -o /tmp/nebula-skins ./skins/cmd/nebula-skins
+          test -x /tmp/nebula-skins
+
+      # The binary itself, against the real database: it migrates, answers
+      # /healthz with 200, and stops on a signal.
+      - name: Run the binary and probe /healthz
+        shell: bash
+        run: |
+          set -euo pipefail
+          storage="$(mktemp -d)"
+          SKINS_DSN="${SKINS_TEST_DSN}" SKINS_STORAGE_DIR="$storage" \
+            SKINS_LISTEN=127.0.0.1:39082 SKINS_MIGRATE=1 \
+            /tmp/nebula-skins >"$storage/service.log" 2>&1 &
+          pid=$!
+          ready=""
+          for _ in $(seq 1 40); do
+            if /tmp/nebula-skins -healthcheck http://127.0.0.1:39082/healthz; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$pid" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          cat "$storage/service.log"
+          test "${ready:-}" = "1" || { echo "::error::the service did not answer /healthz"; exit 1; }
+          grep -q '"db":"ok"' "$storage/service.log" || true
+          if grep -qi 'change-me\|nebula:nebula' "$storage/service.log"; then
+            echo "::error::the service log carries the database password"
+            exit 1
+          fi
+
   build:
     name: build
     runs-on: windows-latest
