@@ -7,7 +7,7 @@
   "frontend:dev:watcher": "",
   "frontend:dev:serverUrl": "",
   "preBuildHooks": {
-    "windows/*": "go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico"
+    "windows/*": "go -C ../.. run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico"
   },
   "author": {
     "name": "Nebula",
