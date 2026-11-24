@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
+
 	"github.com/nebula-client/installer/skins/internal/id"
 )
 
@@ -826,5 +828,67 @@ func TestLinkedProfiles(t *testing.T) {
 	}
 	if len(empty) != 0 {
 		t.Fatalf("LinkedProfiles of nothing returned %d profiles", len(empty))
+	}
+}
+
+// TestOnlyADeadlockIsRetried is the refusal two token operations of one
+// session can meet: MySQL breaks one transaction as a deadlock, and that is the
+// one error the store runs again. A duplicate key and a lock wait timeout are
+// answers, not retries.
+func TestOnlyADeadlockIsRetried(t *testing.T) {
+	if !isDeadlock(&mysql.MySQLError{Number: 1213, Message: "Deadlock found when trying to get lock"}) {
+		t.Fatal("1213 must be a deadlock")
+	}
+	if !isDeadlock(fmt.Errorf("wrapped: %w", &mysql.MySQLError{Number: 1213})) {
+		t.Fatal("a wrapped deadlock must be recognised")
+	}
+	for _, number := range []uint16{1062, 1205, 1045} {
+		if isDeadlock(&mysql.MySQLError{Number: number}) {
+			t.Fatalf("%d must not be retried as a deadlock", number)
+		}
+	}
+	if isDeadlock(errors.New("the database does not answer")) {
+		t.Fatal("an error that is not MySQL's must not be retried")
+	}
+}
+
+// TestARefreshRacingALogoutEndsRevoked runs the two operations of one session
+// whose lock order differs. Whichever wins, the family ends revoked, and
+// neither answers a failure of its own: a collision is a transaction that was
+// run again, not an error a player sees.
+func TestARefreshRacingALogoutEndsRevoked(t *testing.T) {
+	ctx := context.Background()
+	database := newTestDB(t)
+	user := newTestUser(t, database, randomMinecraft(t))
+
+	for round := 0; round < 8; round++ {
+		session, err := database.IssueSession(ctx, user.ID)
+		if err != nil {
+			t.Fatalf("IssueSession: %v", err)
+		}
+
+		var wait sync.WaitGroup
+		wait.Add(2)
+		go func() {
+			defer wait.Done()
+			if _, err := database.Refresh(ctx, session.Refresh); err != nil &&
+				!errors.Is(err, ErrUnauthorized) && !errors.Is(err, ErrRefreshReused) {
+				t.Errorf("round %d: Refresh: %v", round, err)
+			}
+		}()
+		go func() {
+			defer wait.Done()
+			if err := database.Logout(ctx, session.Access); err != nil &&
+				!errors.Is(err, ErrUnauthorized) {
+				t.Errorf("round %d: Logout: %v", round, err)
+			}
+		}()
+		wait.Wait()
+
+		// One of the two revoked the family, so the access token is dead
+		// whichever ran first.
+		if _, err := database.Authenticate(ctx, session.Access); !errors.Is(err, ErrUnauthorized) {
+			t.Fatalf("round %d: the access token survived both", round)
+		}
 	}
 }

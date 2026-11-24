@@ -229,6 +229,17 @@ func isDuplicate(err error, key string) bool {
 	return key == "" || strings.Contains(mysqlErr.Message, key)
 }
 
+// isDeadlock is MySQL's refusal of a transaction it had to break. InnoDB rolls
+// the whole transaction back, so it is a transaction to run again rather than
+// a failure to answer with.
+//
+// Only a deadlock is retried: a lock wait timeout (1205) is already a wait this
+// service does not want twice.
+func isDeadlock(err error) bool {
+	var mysqlErr *mysql.MySQLError
+	return errors.As(err, &mysqlErr) && mysqlErr.Number == 1213
+}
+
 // readUser reads one user with one condition of this package.
 //
 // The condition is a constant of this package or a column compared with a
@@ -668,7 +679,28 @@ func (d *DB) Authenticate(ctx context.Context, raw string) (Auth, error) {
 
 // Refresh rotates a refresh token (§7): the old one stops working in the same
 // transaction, and a revoked one revokes its whole family before it is refused.
+//
+// A refresh and a logout of one session take their locks in two orders, so
+// MySQL can break one of them as a deadlock. The whole transaction is rolled
+// back when that happens, so it is run again: the second run reads the truth,
+// and a player never sees the collision.
 func (d *DB) Refresh(ctx context.Context, raw string) (Session, error) {
+	var last error
+	for attempt := 0; attempt < 3; attempt++ {
+		session, err := d.refreshOnce(ctx, raw)
+		if err == nil {
+			return session, nil
+		}
+		if !isDeadlock(err) {
+			return Session{}, err
+		}
+		last = err
+	}
+	return Session{}, fmt.Errorf("store: the refresh could not win its locks: %w", last)
+}
+
+// refreshOnce is one attempt of Refresh, and holds its whole transaction.
+func (d *DB) refreshOnce(ctx context.Context, raw string) (Session, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return Session{}, ErrUnauthorized
@@ -738,7 +770,26 @@ func (d *DB) Refresh(ctx context.Context, raw string) (Session, error) {
 }
 
 // Logout revokes the access token and its whole family (§6.5, §7).
+//
+// A logout that meets a refresh of one session can be broken as a deadlock,
+// and is then run again for the reason Refresh gives.
 func (d *DB) Logout(ctx context.Context, raw string) error {
+	var last error
+	for attempt := 0; attempt < 3; attempt++ {
+		err := d.logoutOnce(ctx, raw)
+		if err == nil {
+			return nil
+		}
+		if !isDeadlock(err) {
+			return err
+		}
+		last = err
+	}
+	return fmt.Errorf("store: the logout could not win its locks: %w", last)
+}
+
+// logoutOnce is one attempt of Logout, and holds its whole transaction.
+func (d *DB) logoutOnce(ctx context.Context, raw string) error {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ErrUnauthorized
