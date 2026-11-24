@@ -549,22 +549,30 @@ func TestLogoutRevokesTheFamily(t *testing.T) {
 	}
 }
 
-func TestPruneDropsExpiredAttempts(t *testing.T) {
+func TestPruneDropsLongExpiredAttempts(t *testing.T) {
 	ctx := context.Background()
 	database := newTestDB(t)
 	minecraft, err := id.NewUUID()
 	if err != nil {
 		t.Fatalf("NewUUID: %v", err)
 	}
-	state, _ := newAttempt(t, database, minecraft, -time.Hour)
+	// The prune keeps an attempt for a day after it expired, so the one it
+	// has to drop is two days old, and the one it has to keep expired a
+	// minute ago.
+	stale, _ := newAttempt(t, database, minecraft, -48*time.Hour)
+	recent, _ := newAttempt(t, database, *randomMinecraft(t), -time.Minute)
 
 	if err := database.Prune(ctx); err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
-	// The row is gone, so the poll says "never existed" rather than "expired":
-	// that is what a pruned attempt is.
-	if _, err := database.LinkCodeByState(ctx, id.Hash(state)); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("LinkCodeByState after Prune = %v, want ErrNotFound", err)
+	// The dropped row is gone, so the poll says "never existed".
+	if _, err := database.LinkCodeByState(ctx, id.Hash(stale)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("LinkCodeByState of the pruned attempt = %v, want ErrNotFound", err)
+	}
+	// The recent one is kept, so a launcher that polls late is told the
+	// attempt is over.
+	if _, err := database.LinkCodeByState(ctx, id.Hash(recent)); err != nil {
+		t.Fatalf("the recently expired attempt was pruned: %v", err)
 	}
 }
 

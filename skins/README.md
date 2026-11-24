@@ -51,6 +51,9 @@ writes the real store, and has a test. A request that no pattern claims answers
 the contract's JSON `404`, a method a route does not serve answers its JSON
 `405` with `Allow`, and a panic answers `500` without the request in the log.
 
+An attempt that expired is pruned a day later, not at once, so a launcher that
+polls late is told the attempt is over rather than that it never existed.
+
 ## Two things the contract leaves open
 
 Both are implemented the safe way and reported, not hidden:

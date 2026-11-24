@@ -784,15 +784,20 @@ func revokeFamily(ctx context.Context, q execer, family [16]byte) error {
 	return nil
 }
 
-// Prune drops the attempts and the OAuth states that are past their time, so
-// the tables of §3 do not grow without a bound. A consumed attempt is kept
-// until it expires, so a second poll still answers "gone" rather than "never
-// existed".
+// Prune drops the attempts and the OAuth states that are long past their time,
+// so the tables of §3 do not grow without a bound.
+//
+// An attempt is kept for a day after it expired: a launcher that polls late is
+// then told the attempt is over (410) instead of that it never existed (404),
+// which is the difference between starting again and a report of a bug. A
+// consumed attempt is kept for the same day, for the same reason.
 func (d *DB) Prune(ctx context.Context) error {
-	if _, err := d.db.ExecContext(ctx, `DELETE FROM link_codes WHERE expires_at < NOW()`); err != nil {
+	if _, err := d.db.ExecContext(ctx,
+		`DELETE FROM link_codes WHERE expires_at < NOW() - INTERVAL 1 DAY`); err != nil {
 		return fmt.Errorf("store: prune the linking attempts: %w", err)
 	}
-	if _, err := d.db.ExecContext(ctx, `DELETE FROM oauth_states WHERE created_at < NOW() - INTERVAL 15 MINUTE`); err != nil {
+	if _, err := d.db.ExecContext(ctx,
+		`DELETE FROM oauth_states WHERE created_at < NOW() - INTERVAL 1 HOUR`); err != nil {
 		return fmt.Errorf("store: prune the OAuth states: %w", err)
 	}
 	return nil

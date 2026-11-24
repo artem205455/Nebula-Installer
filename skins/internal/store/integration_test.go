@@ -89,8 +89,11 @@ func TestMigrateCreatesTheContractSchema(t *testing.T) {
 	if err := database.SQL().QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("read schema_migrations: %v", err)
 	}
-	if applied != 1 {
-		t.Fatalf("schema_migrations holds %d rows, want 1", applied)
+	// Every embedded migration is recorded once, and the second start
+	// above applied nothing: 0001 creates the schema and 0002 adds the
+	// digest of a linking code.
+	if applied != 2 {
+		t.Fatalf("schema_migrations holds %d rows, want 2", applied)
 	}
 }
 
