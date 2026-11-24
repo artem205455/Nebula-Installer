@@ -24,6 +24,7 @@ import (
 	"github.com/nebula-client/installer/internal/download"
 	"github.com/nebula-client/installer/internal/keys"
 	"github.com/nebula-client/installer/internal/manifest"
+	"github.com/nebula-client/installer/internal/netroute"
 	"github.com/nebula-client/installer/internal/paths"
 	"github.com/nebula-client/installer/internal/shortcut"
 	"github.com/nebula-client/installer/internal/uninstall"
@@ -458,16 +459,12 @@ func (o *Options) applyDefaults() {
 		o.AllowHTTPHosts = config.PlainHTTPHosts()
 	}
 	if o.HTTPClient == nil {
-		o.HTTPClient = &http.Client{
-			Transport: &http.Transport{
-				Proxy:                 http.ProxyFromEnvironment,
-				ForceAttemptHTTP2:     true,
-				MaxIdleConns:          4,
-				IdleConnTimeout:       60 * time.Second,
-				TLSHandshakeTimeout:   15 * time.Second,
-				ResponseHeaderTimeout: 30 * time.Second,
-			},
-		}
+		// The proxy is the one the browser uses: the environment first, then
+		// the Windows system proxy, which Go does not read by itself. A GUI
+		// installer started from Explorer has no HTTPS_PROXY, so without this
+		// it dialled the origin directly while the browser went through the
+		// proxy — and the origin refused the direct connection.
+		o.HTTPClient = &http.Client{Transport: netroute.Transport()}
 	}
 }
 
@@ -486,7 +483,12 @@ func fetchManifest(ctx context.Context, opt *Options) (*manifest.Manifest, error
 
 	resp, err := opt.HTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: cannot reach the release server: %w", ErrNetwork, err)
+		// The bare dial error names an address and nothing else. The route
+		// report says which proxy was used, which addresses the name
+		// resolved to, and whether each one accepted a connection, so a proxy
+		// that was not used or a stale record is visible in the log.
+		return nil, fmt.Errorf("%w: cannot reach the release server: %w\n%s",
+			ErrNetwork, err, netroute.Explain(context.Background(), opt.ManifestURL, err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
