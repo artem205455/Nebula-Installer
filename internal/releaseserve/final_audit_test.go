@@ -56,8 +56,14 @@ func TestSiteIsServedAtTheRoot(t *testing.T) {
 	if !strings.Contains(page, `href="`+DefaultPublicBaseURL+"/installer/stable/"+InstallerAsset+`"`) {
 		t.Fatalf("the download button does not lead to the installer at %s:\n%s", DefaultPublicBaseURL, page)
 	}
-	if strings.Contains(page, "127.0.0.1") || strings.Contains(page, ":39") {
-		t.Fatalf("the page leaks an internal address:\n%s", page)
+	// The distribution server's own port and any loopback address must never
+	// reach the page. The gateway's public port does belong there, so the
+	// internal one is named exactly: a ":39" prefix also matches the public
+	// 39079 the download links must use.
+	for _, internal := range []string{"127.0.0.1", "localhost", "[::1]", ":39080"} {
+		if strings.Contains(page, internal) {
+			t.Fatalf("the page leaks the internal address %q:\n%s", internal, page)
+		}
 	}
 }
 
