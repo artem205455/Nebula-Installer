@@ -1,0 +1,33 @@
+# Local development and test database for Nebula Skins. The deployed service
+# does not use Docker: this file starts a MySQL instance with the contract's
+# database and user for a machine that runs the API directly.
+#
+#   docker compose -f skins/docker-compose.yml up -d mysql
+#   cp skins/.env.example skins/.env    # the password here matches the two below
+#   go run ./skins/cmd/nebula-skins
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: nebula-skins-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root-only-local
+      MYSQL_DATABASE: nebula_skins
+      MYSQL_USER: nebula
+      MYSQL_PASSWORD: change-me
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - nebula-skins-mysql:/var/lib/mysql
+      - ./deploy/mysql/init.sql:/docker-entrypoint-initdb.d/10-nebula-skins.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-proot-only-local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  nebula-skins-mysql:
