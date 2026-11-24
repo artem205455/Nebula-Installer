@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nebula-client/installer/internal/config"
+	"github.com/nebula-client/installer/internal/netroute"
 )
 
 // Sentinel errors, so callers can classify a failure without string matching.
@@ -275,16 +276,10 @@ func retryable(err error) bool {
 
 func (o *Options) applyDefaults() {
 	if o.Client == nil {
+		// The package is fetched through the same route as the manifest: the
+		// browser's proxy, not only the environment.
 		o.Client = &http.Client{
-			Transport: &http.Transport{
-				Proxy:                 http.ProxyFromEnvironment,
-				ForceAttemptHTTP2:     true,
-				MaxIdleConns:          4,
-				IdleConnTimeout:       60 * time.Second,
-				TLSHandshakeTimeout:   15 * time.Second,
-				ResponseHeaderTimeout: 30 * time.Second,
-				ExpectContinueTimeout: 2 * time.Second,
-			},
+			Transport: netroute.Transport(),
 			// No client level timeout: the caller's context owns the deadline
 			// (a package can legitimately take many minutes on a slow link).
 		}
