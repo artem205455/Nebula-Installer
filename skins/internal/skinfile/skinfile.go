@@ -76,12 +76,12 @@ func Validate(raw []byte, model string) (Image, error) {
 
 	// DecodeConfig reads the header only, so a huge image is refused before
 	// its pixels are allocated.
-	config, err := image.DecodeConfig(bytes.NewReader(raw))
+	config, format, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil {
 		return Image{}, fmt.Errorf("%w: %v", ErrNotPNG, err)
 	}
-	if config.Format != "png" {
-		return Image{}, fmt.Errorf("%w: the format is %q", ErrNotPNG, config.Format)
+	if format != "png" {
+		return Image{}, fmt.Errorf("%w: the format is %q", ErrNotPNG, format)
 	}
 	if !validSize(config.Width, config.Height) {
 		return Image{}, fmt.Errorf("%w: the image is %dx%d", ErrDimensions, config.Width, config.Height)

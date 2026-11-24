@@ -216,13 +216,18 @@ func TestValidateRefusesATruncatedImage(t *testing.T) {
 			t.Fatal("a truncated PNG must be refused")
 		}
 	}
-	// The header alone carries the size, so the refusal is not a silent pass.
-	config, err := image.DecodeConfig(bytes.NewReader(truncated))
+	// The header alone carries the size, so the refusal is not a silent pass:
+	// the header already promised 64×64 and the body stopped before its
+	// pixels.
+	config, format, err := image.DecodeConfig(bytes.NewReader(truncated))
 	if err != nil {
 		// A body cut before the header completed is refused even earlier.
 		return
 	}
-	if strings.TrimSpace(config.Format) == "" {
-		t.Fatal("DecodeConfig returned no format")
+	if config.Width != 64 || config.Height != 64 {
+		t.Fatalf("the header promised %dx%d, want 64x64", config.Width, config.Height)
+	}
+	if strings.TrimSpace(format) != "png" {
+		t.Fatalf("DecodeConfig answered %q, want png", format)
 	}
 }
