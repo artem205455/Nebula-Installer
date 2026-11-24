@@ -74,7 +74,7 @@ type Config struct {
 // workflows are built with, so having them here keeps a server started without
 // an environment file from reporting an empty address.
 const (
-	DefaultPublicBaseURL = "https://installer.nebula.xyz.ci"
+	DefaultPublicBaseURL = "https://installer.nebula.xyz.ci:39079"
 	DefaultSiteURL       = "https://nebula.xyz.ci"
 
 	// InstallerAsset and InstallerChecksum are the two files the installer's
