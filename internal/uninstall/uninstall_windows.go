@@ -20,6 +20,8 @@ func runPowerShell(script string) (string, error) {
 	cmd := exec.Command("powershell.exe",
 		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
 		"-EncodedCommand", encodeCommand(script))
+	// Registering or removing the entry must not flash a console window.
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

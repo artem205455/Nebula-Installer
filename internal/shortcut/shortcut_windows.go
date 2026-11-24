@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 	"unicode/utf16"
 )
 
@@ -102,9 +103,16 @@ func runPowerShell(script string) (string, error) {
 		"-ExecutionPolicy", "Bypass",
 		"-EncodedCommand", encodeCommand(script),
 	)
+	// A finished installer must never flash a console window at the player.
+	// CREATE_NO_WINDOW and HideWindow keep it invisible for the whole run,
+	// while stdout and stderr are still captured by CombinedOutput.
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
+
+// createNoWindow is CREATE_NO_WINDOW: the child gets no console at all.
+const createNoWindow = 0x08000000
 
 // encodeCommand renders a script for powershell.exe -EncodedCommand, which
 // expects base64 of UTF-16LE text.

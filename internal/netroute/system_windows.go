@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os/exec"
 	"strings"
+	"syscall"
 )
 
 // internetSettings is where the Windows system proxy lives: the same key the
@@ -15,12 +16,18 @@ const internetSettings = `HKCU\Software\Microsoft\Windows\CurrentVersion\Interne
 
 // queryRegistry reads one value, and is replaced in tests.
 var queryRegistry = func(name string) string {
-	out, err := exec.Command("reg.exe", "query", internetSettings, "/v", name).Output()
+	cmd := exec.Command("reg.exe", "query", internetSettings, "/v", name)
+	// Reading the proxy must not flash a console window either.
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
 	return registryValue(string(out), name)
 }
+
+// createNoWindow is CREATE_NO_WINDOW.
+const createNoWindow = 0x08000000
 
 // platformProxy returns the Windows system proxy for a request. It is the
 // proxy the browser uses and the one Go's ProxyFromEnvironment never reads.

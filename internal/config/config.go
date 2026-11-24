@@ -88,7 +88,7 @@ var (
 	// carries the URL it was published to:
 	//
 	//	-ldflags "-X github.com/nebula-client/installer/internal/config.ManifestURL=https://..."
-	ManifestURL = "https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json"
+	ManifestURL = "https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json"
 
 	// DevMode relaxes production guards. It is only ever true in builds that
 	// pass -X ...config.DevMode=true, never in a release build.
@@ -144,7 +144,7 @@ func InstallerInfoURL() string {
 	cleaned, _ := CleanURL(ManifestURL)
 	u, err := url.Parse(strings.TrimSpace(cleaned))
 	if err != nil || u.Host == "" {
-		return "https://installer.nebula.xyz.ci" + InstallerInfoPath
+		return "https://installer.nebula.xyz.ci:39079" + InstallerInfoPath
 	}
 	return u.Scheme + "://" + u.Host + InstallerInfoPath
 }

@@ -49,7 +49,7 @@ jobs:
       - name: Check the release configuration
         shell: bash
         env:
-          LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json
+          LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json
         run: |
           set -euo pipefail
 
@@ -75,7 +75,7 @@ jobs:
           # The manifest address ends up inside every copy of the installer, so it
           # has to be the production distribution server over https.
           case "${LAUNCHER_MANIFEST_URL}" in
-            https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json) ;;
+            https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json) ;;
             *)
               echo "::error::LAUNCHER_MANIFEST_URL is not the production launcher manifest: ${LAUNCHER_MANIFEST_URL}"
               exit 1
@@ -96,7 +96,7 @@ jobs:
       - name: Build the installer
         shell: bash
         env:
-          LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json
+          LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json
         run: |
           set -euo pipefail
           ldflags="-s -w -X github.com/nebula-client/installer/internal/config.ManifestURL=${LAUNCHER_MANIFEST_URL}"
