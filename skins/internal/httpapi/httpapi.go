@@ -88,23 +88,49 @@ func New(cfg Config) http.Handler {
 	}
 
 	mux := http.NewServeMux()
-	// The patterns carry no method, so the wrong method answers this service's
-	// JSON 405 with an Allow header rather than the mux's plain text.
-	mux.HandleFunc("/healthz", s.handleHealth)
-	mux.HandleFunc("/v1/link/start", s.handleLinkStart)
-	mux.HandleFunc("/v1/link/confirm", s.handleLinkConfirm)
-	mux.HandleFunc("/v1/link/{state}", s.handleLinkState)
-	mux.HandleFunc("/v1/me", s.handleMe)
-	mux.HandleFunc("/v1/me/skin", s.handleSkin)
-	mux.HandleFunc("/v1/tokens/refresh", s.handleRefresh)
-	mux.HandleFunc("/v1/logout", s.handleLogout)
-	mux.HandleFunc("/v1/users/{uuid}", s.handleProfile)
-	mux.HandleFunc("/v1/users/{uuid}/skin.png", s.handleSkinPNG)
-	mux.HandleFunc("/v1/lookup/minecraft", s.handleLookupBatch)
-	mux.HandleFunc("/v1/lookup/minecraft/{uuid}", s.handleLookupOne)
-	mux.HandleFunc("/", s.handleUnknown)
+	// Every route carries its name, so the log says which route a request
+	// reached without ever writing the path a state or a code travels in.
+	// The patterns carry no method, so the wrong method answers this
+	// service's JSON 405 with an Allow header rather than the mux's text.
+	route := func(pattern, name string, handler http.HandlerFunc) {
+		withName := withRoute(name, handler)
+		mux.Handle(pattern, withRequestLog(withRecovery(withName, s.logger), s.logger))
+	}
+	route("/healthz", "GET /healthz", s.handleHealth)
+	route("/v1/link/start", "POST /v1/link/start", s.handleLinkStart)
+	route("/v1/link/confirm", "POST /v1/link/confirm", s.handleLinkConfirm)
+	route("/v1/link/{state}", "GET /v1/link/{state}", s.handleLinkState)
+	route("/v1/me", "GET /v1/me", s.handleMe)
+	route("/v1/me/skin", "POST, DELETE /v1/me/skin", s.handleSkin)
+	route("/v1/tokens/refresh", "POST /v1/tokens/refresh", s.handleRefresh)
+	route("/v1/logout", "POST /v1/logout", s.handleLogout)
+	route("/v1/users/{uuid}", "GET /v1/users/{uuid}", s.handleProfile)
+	route("/v1/users/{uuid}/skin.png", "GET /v1/users/{uuid}/skin.png", s.handleSkinPNG)
+	route("/v1/lookup/minecraft", "POST /v1/lookup/minecraft", s.handleLookupBatch)
+	route("/v1/lookup/minecraft/{uuid}", "GET /v1/lookup/minecraft/{uuid}", s.handleLookupOne)
+	route("/", "unmatched", s.handleUnknown)
 
-	return withRecovery(withRequestLog(withSecurityHeaders(mux), s.logger), s.logger)
+	return withSecurityHeaders(mux)
+}
+
+// routeKey is the context key of a route's name.
+type routeKey struct{}
+
+// withRoute puts the name of one route on the request, so a log line names it
+// and nothing a request carries.
+func withRoute(name string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), routeKey{}, name)))
+	})
+}
+
+// routeOf is the route a request reached, and never its path: the poll's path
+// carries its state, which is a secret the log must not have (§9.9).
+func routeOf(r *http.Request) string {
+	if name, ok := r.Context().Value(routeKey{}).(string); ok {
+		return name
+	}
+	return "unmatched"
 }
 
 // handleHealth answers GET /healthz (§6.1).
@@ -258,15 +284,6 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	s.logger.Error("request failed",
 		"method", r.Method, "route", routeOf(r), "error", err)
 	writeError(w, http.StatusInternalServerError, "internal", "the request could not be handled")
-}
-
-// routeOf is the pattern a request matched, and never its path: one path is
-// /v1/link/{state}, and the state is a secret the log must not carry (§9.9).
-func routeOf(r *http.Request) string {
-	if r.Pattern == "" {
-		return "unmatched"
-	}
-	return r.Pattern
 }
 
 // statusWriter remembers the status code for the request log.
