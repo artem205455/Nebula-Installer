@@ -10,6 +10,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -31,6 +32,7 @@ const (
 	EnvAllowNonLoopback = "SKINS_ALLOW_NON_LOOPBACK"
 	EnvAllowPlainHTTP   = "SKINS_ALLOW_PLAIN_HTTP"
 	EnvMigrate          = "SKINS_MIGRATE"
+	EnvTrustedProxies   = "SKINS_TRUSTED_PROXIES"
 )
 
 // Defaults, which are the production values of docs/CONTRACT-SKINS.md §5.
@@ -42,6 +44,11 @@ const (
 	DefaultDBMaxOpen         = 10
 	DefaultDBMaxIdle         = 5
 	DefaultDBConnMaxLifetime = 30 * time.Minute
+	// DefaultTrustedProxies is the reverse proxy on the same machine: the
+	// API binds the loopback and a proxy sits next to it. Any other proxy is
+	// named explicitly, and the address of a request that does not come from
+	// one of these is never taken from a header.
+	DefaultTrustedProxies = "127.0.0.0/8,::1/128"
 )
 
 // Config is one resolved configuration.
@@ -62,6 +69,11 @@ type Config struct {
 	// AllowPlainHTTP permits an http public address, for local development
 	// only: a token is never published over plain http.
 	AllowPlainHTTP bool
+	// TrustedProxies are the proxies whose forwarded address is believed
+	// (docs/CONTRACT-SKINS.md §5). A request from any other address is
+	// counted by that address, so a forged header cannot choose the window
+	// it is rate limited in.
+	TrustedProxies []netip.Prefix
 	// Migrate applies the schema migrations at startup.
 	Migrate bool
 	// ShutdownTimeout bounds a graceful stop.
@@ -76,6 +88,10 @@ type Config struct {
 
 // FromEnv resolves the configuration and validates it.
 func FromEnv(version string) (Config, error) {
+	trusted, err := prefixesEnv(EnvTrustedProxies, DefaultTrustedProxies)
+	if err != nil {
+		return Config{}, err
+	}
 	c := Config{
 		Listen:            stringEnv(EnvListen, DefaultListen),
 		PublicBaseURL:     strings.TrimRight(stringEnv(EnvPublicBaseURL, DefaultPublicBaseURL), "/"),
@@ -84,6 +100,7 @@ func FromEnv(version string) (Config, error) {
 		Debug:             boolEnv(EnvLogDebug, false),
 		AllowNonLoopback:  boolEnv(EnvAllowNonLoopback, false),
 		AllowPlainHTTP:    boolEnv(EnvAllowPlainHTTP, false),
+		TrustedProxies:    trusted,
 		Migrate:           boolEnv(EnvMigrate, true),
 		ShutdownTimeout:   durationEnv(EnvShutdownTimeout, DefaultShutdownTimeout),
 		DBMaxOpen:         intEnv(EnvDBMaxOpen, DefaultDBMaxOpen),
@@ -100,7 +117,7 @@ func FromEnv(version string) (Config, error) {
 // Validate refuses a configuration that would be unsafe or unusable.
 func (c Config) Validate() error {
 	if strings.TrimSpace(c.DSN) == "" {
-		return fmt.Errorf("%s is not set: the database is required (see skins/.env.example)", EnvDSN)
+		return fmt.Errorf("%s is not set: the database is required (see skins/skins.env.example)", EnvDSN)
 	}
 	if !strings.Contains(c.DSN, "@") || !strings.Contains(c.DSN, "/") {
 		return fmt.Errorf("%s is not a MySQL DSN (user:password@tcp(host:port)/database)", EnvDSN)
@@ -150,6 +167,7 @@ func (c Config) Describe() string {
 	lines := []string{
 		"listen=" + c.Listen,
 		"publicBaseURL=" + c.PublicBaseURL,
+		"trustedProxies=" + describePrefixes(c.TrustedProxies),
 		"storageDir=" + c.StorageDir,
 		"dsn=" + c.RedactedDSN(),
 		"migrate=" + strconv.FormatBool(c.Migrate),
@@ -188,6 +206,79 @@ func isLoopback(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// prefixesEnv reads a comma separated list of CIDRs or single addresses. The
+// word "none" is an empty list, and an empty value is the default.
+//
+// No range may be trusted whole: a /0 proxy list would believe a header every
+// client can write, which is the one thing this list exists to stop.
+func prefixesEnv(name, fallback string) ([]netip.Prefix, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		raw = fallback
+	}
+	if raw == "none" {
+		return nil, nil
+	}
+	prefixes := make([]netip.Prefix, 0, 2)
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(entry)
+		if err != nil {
+			address, addressErr := netip.ParseAddr(entry)
+			if addressErr != nil {
+				return nil, fmt.Errorf("%s holds %q, which is not a CIDR or an address", name, entry)
+			}
+			prefix = netip.PrefixFrom(address, address.BitLen())
+		}
+		normalized, ok := fourBytePrefix(prefix)
+		if !ok {
+			return nil, fmt.Errorf("%s holds %q: a mapped IPv6 range must cover IPv4 only, "+
+				"which /96 or narrower does", name, entry)
+		}
+		// The check is made after the range is written in four bytes: a
+		// mapped ::ffff:0:0/96 is every IPv4 address, so it is the
+		// 0.0.0.0/0 this list exists to refuse.
+		if normalized.Bits() < 1 {
+			return nil, fmt.Errorf("%s holds %q: no range may be a trusted proxy whole", name, entry)
+		}
+		prefixes = append(prefixes, normalized)
+	}
+	return prefixes, nil
+}
+
+// fourBytePrefix writes a range that names IPv4 addresses in the IPv6 form
+// (::ffff:10.0.0.0/104) as the four-byte range it is, because the address of
+// a request is always read in its four-byte form: a list written that way
+// would otherwise match nothing and trust no proxy at all.
+//
+// A range that covers more than IPv4 can be written as is is not one of
+// those, and is refused rather than quietly dropped.
+func fourBytePrefix(prefix netip.Prefix) (netip.Prefix, bool) {
+	if !prefix.Addr().Is4In6() {
+		return prefix.Masked(), true
+	}
+	bits := prefix.Bits() - 96
+	if bits < 0 {
+		return netip.Prefix{}, false
+	}
+	return netip.PrefixFrom(prefix.Addr().Unmap(), bits).Masked(), true
+}
+
+// describePrefixes renders the trusted list for an operator, without secrets.
+func describePrefixes(prefixes []netip.Prefix) string {
+	if len(prefixes) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(prefixes))
+	for _, prefix := range prefixes {
+		parts = append(parts, prefix.String())
+	}
+	return strings.Join(parts, ",")
 }
 
 func stringEnv(name, fallback string) string {

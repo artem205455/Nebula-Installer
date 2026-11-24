@@ -12,7 +12,7 @@ func setEnv(t *testing.T, values map[string]string) {
 	for _, name := range []string{
 		EnvListen, EnvPublicBaseURL, EnvDSN, EnvStorageDir, EnvLogDebug,
 		EnvShutdownTimeout, EnvDBMaxOpen, EnvDBMaxIdle, EnvDBConnLifetime,
-		EnvAllowNonLoopback, EnvAllowPlainHTTP, EnvMigrate,
+		EnvAllowNonLoopback, EnvAllowPlainHTTP, EnvMigrate, EnvTrustedProxies,
 	} {
 		t.Setenv(name, "")
 	}
@@ -41,6 +41,85 @@ func TestFromEnvAcceptsTheDefaults(t *testing.T) {
 	}
 	if cfg.Version != "1.2.3" || !cfg.Migrate || cfg.Debug {
 		t.Fatalf("unexpected flags: %+v", cfg)
+	}
+	// The proxy on the same machine is trusted by default, and nothing else
+	// is.
+	if len(cfg.TrustedProxies) != 2 {
+		t.Fatalf("TrustedProxies = %v, want the loopback pair", cfg.TrustedProxies)
+	}
+	if cfg.TrustedProxies[0].String() != "127.0.0.0/8" || cfg.TrustedProxies[1].String() != "::1/128" {
+		t.Fatalf("TrustedProxies = %v", cfg.TrustedProxies)
+	}
+	if !strings.Contains(cfg.Describe(), "trustedProxies=127.0.0.0/8,::1/128") {
+		t.Fatalf("Describe does not name the proxies: %s", cfg.Describe())
+	}
+}
+
+// TestFromEnvReadsTheTrustedProxies is the list a deployment names for its
+// own reverse proxy: a CIDR, a single address, and "none" for no proxy at all.
+func TestFromEnvReadsTheTrustedProxies(t *testing.T) {
+	setEnv(t, map[string]string{EnvDSN: goodDSN, EnvTrustedProxies: "10.1.2.0/24, 192.0.2.7,::1"})
+	cfg, err := FromEnv("test")
+	if err != nil {
+		t.Fatalf("FromEnv: %v", err)
+	}
+	want := []string{"10.1.2.0/24", "192.0.2.7/32", "::1/128"}
+	if len(cfg.TrustedProxies) != len(want) {
+		t.Fatalf("TrustedProxies = %v, want %v", cfg.TrustedProxies, want)
+	}
+	for i, prefix := range cfg.TrustedProxies {
+		if prefix.String() != want[i] {
+			t.Fatalf("TrustedProxies[%d] = %s, want %s", i, prefix, want[i])
+		}
+	}
+
+	setEnv(t, map[string]string{EnvDSN: goodDSN, EnvTrustedProxies: "none"})
+	cfg, err = FromEnv("test")
+	if err != nil {
+		t.Fatalf("FromEnv: %v", err)
+	}
+	if len(cfg.TrustedProxies) != 0 {
+		t.Fatalf("TrustedProxies = %v, want none", cfg.TrustedProxies)
+	}
+	if !strings.Contains(cfg.Describe(), "trustedProxies=none") {
+		t.Fatalf("Describe does not say none: %s", cfg.Describe())
+	}
+}
+
+// TestFromEnvRefusesABadProxyList is §9.8: a list that is not addresses is a
+// refusal, and a list that trusts everything is the very hole the list closes.
+func TestFromEnvRefusesABadProxyList(t *testing.T) {
+	for _, value := range []string{
+		"not-a-cidr",
+		"10.0.0.0/24, not-an-address",
+		"0.0.0.0/0",
+		"::/0",
+	} {
+		setEnv(t, map[string]string{EnvDSN: goodDSN, EnvTrustedProxies: value})
+		if _, err := FromEnv("test"); err == nil {
+			t.Fatalf("TrustedProxies %q must be refused", value)
+		}
+	}
+}
+
+// TestFromEnvWritesAMappedRangeInFourBytes is §9.8: a proxy list written as
+// ::ffff:10.0.0.0/104 is the 10.0.0.0/8 it means, and the range that would be
+// every IPv4 address is refused rather than trusted whole.
+func TestFromEnvWritesAMappedRangeInFourBytes(t *testing.T) {
+	setEnv(t, map[string]string{EnvDSN: goodDSN, EnvTrustedProxies: "::ffff:10.0.0.0/104"})
+	cfg, err := FromEnv("test")
+	if err != nil {
+		t.Fatalf("FromEnv: %v", err)
+	}
+	if len(cfg.TrustedProxies) != 1 || cfg.TrustedProxies[0].String() != "10.0.0.0/8" {
+		t.Fatalf("TrustedProxies = %v, want 10.0.0.0/8", cfg.TrustedProxies)
+	}
+
+	for _, value := range []string{"::ffff:0:0/96", "::ffff:0:0/95"} {
+		setEnv(t, map[string]string{EnvDSN: goodDSN, EnvTrustedProxies: value})
+		if _, err := FromEnv("test"); err == nil {
+			t.Fatalf("TrustedProxies %q must be refused", value)
+		}
 	}
 }
 
