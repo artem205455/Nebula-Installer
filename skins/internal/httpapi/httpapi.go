@@ -93,8 +93,10 @@ func New(cfg Config) http.Handler {
 	// The patterns carry no method, so the wrong method answers this
 	// service's JSON 405 with an Allow header rather than the mux's text.
 	route := func(pattern, name string, handler http.HandlerFunc) {
-		withName := withRoute(name, handler)
-		mux.Handle(pattern, withRequestLog(withRecovery(withName, s.logger), s.logger))
+		// The name is put on the request before the log wraps the handler,
+		// so the line names the route and never the path it reached.
+		withName := withRoute(name, withRequestLog(withRecovery(handler, s.logger), s.logger))
+		mux.Handle(pattern, withName)
 	}
 	route("/healthz", "GET /healthz", s.handleHealth)
 	route("/v1/link/start", "POST /v1/link/start", s.handleLinkStart)

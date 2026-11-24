@@ -164,6 +164,9 @@ func (s *Store) resolve(rel string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("storage: resolve %s: %w", s.dir, err)
 	}
+	if filepath.IsAbs(rel) {
+		return "", fmt.Errorf("storage: %q is an absolute path", rel)
+	}
 	full := filepath.Join(root, rel)
 	if full != root && !strings.HasPrefix(full, root+string(os.PathSeparator)) {
 		return "", fmt.Errorf("storage: %q is outside %s", rel, root)

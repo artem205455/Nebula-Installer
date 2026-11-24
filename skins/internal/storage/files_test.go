@@ -25,10 +25,19 @@ func TestRelPathIsContentAddressed(t *testing.T) {
 	if got != want {
 		t.Fatalf("RelPath = %q, want %q", got, want)
 	}
-	for _, forbidden := range []string{"..", "/", "\\"} {
-		if strings.Contains(strings.TrimPrefix(got, "skins"+string(filepath.Separator)), forbidden) {
-			t.Fatalf("RelPath = %q carries %q", got, forbidden)
-		}
+	// The path is relative and stays inside the directory: the only
+	// separator is the one this package put there.
+	if filepath.IsAbs(got) {
+		t.Fatalf("RelPath = %q, which is absolute", got)
+	}
+	if strings.HasPrefix(got, ".."+string(filepath.Separator)) {
+		t.Fatalf("RelPath = %q, which leaves the directory", got)
+	}
+	if !strings.HasPrefix(got, "skins"+string(filepath.Separator)) {
+		t.Fatalf("RelPath = %q, which is not under skins", got)
+	}
+	if strings.Contains(hexed, string(filepath.Separator)) || strings.Contains(hexed, "/") {
+		t.Fatalf("the digest %q is not a name", hexed)
 	}
 }
 
