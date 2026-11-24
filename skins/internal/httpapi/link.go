@@ -101,7 +101,8 @@ func (s *Server) handleLinkStart(w http.ResponseWriter, r *http.Request) {
 	returnURL, ok := validReturnURL(request.Return)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid_request",
-			"return must be an http or https address of at most 255 characters")
+			"return must be the launcher's own loopback address: localhost, 127.0.0.0/8 or ::1, "+
+				"with a port it listens on and at most 255 characters")
 		return
 	}
 
