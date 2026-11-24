@@ -706,6 +706,90 @@ func TestSkinHistoryIsPrunedToTwenty(t *testing.T) {
 	}
 }
 
+// TestOnlyTheDigestOfATokenIsStored is §7 and §9.2: what the database keeps
+// is the SHA-256 of a token, so a dump of it cannot replay one.
+func TestOnlyTheDigestOfATokenIsStored(t *testing.T) {
+	ctx := context.Background()
+	database := newTestDB(t)
+	user := newTestUser(t, database, randomMinecraft(t))
+	session, err := database.IssueSession(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("IssueSession: %v", err)
+	}
+
+	var digests int
+	if err := database.SQL().QueryRow(
+		`SELECT COUNT(*) FROM tokens WHERE user_id = ? AND token_hash IN (?, ?)`,
+		user.ID, id.Hash(session.Access), id.Hash(session.Refresh)).Scan(&digests); err != nil {
+		t.Fatalf("count the digests: %v", err)
+	}
+	if digests != 2 {
+		t.Fatalf("the database holds %d digests for the pair, want 2", digests)
+	}
+
+	// The raw values are not there, and no row holds anything but a
+	// thirty-two byte digest.
+	var raws int
+	if err := database.SQL().QueryRow(
+		`SELECT COUNT(*) FROM tokens WHERE user_id = ? AND (token_hash = ? OR token_hash = ?)`,
+		user.ID, []byte(session.Access), []byte(session.Refresh)).Scan(&raws); err != nil {
+		t.Fatalf("count the raw values: %v", err)
+	}
+	if raws != 0 {
+		t.Fatalf("the database holds %d raw tokens, want 0", raws)
+	}
+}
+
+// TestMigrateKeepsTheRows is the second run of §3's migrations on a database
+// that already holds a user, a skin and its history: nothing is dropped.
+func TestMigrateKeepsTheRows(t *testing.T) {
+	ctx := context.Background()
+	database := newTestDB(t)
+	minecraft := randomMinecraft(t)
+	user := newTestUser(t, database, minecraft)
+	skin, _, err := database.SetCurrentSkin(ctx, user.ID, uploadOf(t, "kept", "slim"))
+	if err != nil {
+		t.Fatalf("SetCurrentSkin: %v", err)
+	}
+
+	if err := Migrate(ctx, database); err != nil {
+		t.Fatalf("the second Migrate: %v", err)
+	}
+	found, err := database.UserByNebulaUUID(ctx, user.NebulaUUID)
+	if err != nil || found.ID != user.ID {
+		t.Fatalf("the user did not survive the migrations: %+v, %v", found, err)
+	}
+	current, err := database.CurrentSkin(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("the skin did not survive the migrations: %v", err)
+	}
+	if current.ID != skin.ID || current.SHA256 != skin.SHA256 {
+		t.Fatalf("the skin is %+v, want %+v", current, skin)
+	}
+	var history int
+	if err := database.SQL().QueryRow(
+		`SELECT COUNT(*) FROM skin_history WHERE user_id = ?`, user.ID).Scan(&history); err != nil {
+		t.Fatalf("count the history: %v", err)
+	}
+	if history != 1 {
+		t.Fatalf("the history holds %d rows, want 1", history)
+	}
+
+	// Every embedded migration is recorded once, however often it ran.
+	var applied int
+	if err := database.SQL().QueryRow(
+		`SELECT COUNT(*) FROM schema_migrations`).Scan(&applied); err != nil {
+		t.Fatalf("count the migrations: %v", err)
+	}
+	migrations, err := loadMigrations()
+	if err != nil {
+		t.Fatalf("loadMigrations: %v", err)
+	}
+	if applied != len(migrations) {
+		t.Fatalf("schema_migrations holds %d rows, want %d", applied, len(migrations))
+	}
+}
+
 func TestLinkedProfiles(t *testing.T) {
 	ctx := context.Background()
 	database := newTestDB(t)

@@ -235,12 +235,38 @@ func prefixesEnv(name, fallback string) ([]netip.Prefix, error) {
 			}
 			prefix = netip.PrefixFrom(address, address.BitLen())
 		}
-		if prefix.Bits() < 1 {
+		normalized, ok := fourBytePrefix(prefix)
+		if !ok {
+			return nil, fmt.Errorf("%s holds %q: a mapped IPv6 range must cover IPv4 only, "+
+				"which /96 or narrower does", name, entry)
+		}
+		// The check is made after the range is written in four bytes: a
+		// mapped ::ffff:0:0/96 is every IPv4 address, so it is the
+		// 0.0.0.0/0 this list exists to refuse.
+		if normalized.Bits() < 1 {
 			return nil, fmt.Errorf("%s holds %q: no range may be a trusted proxy whole", name, entry)
 		}
-		prefixes = append(prefixes, prefix.Masked())
+		prefixes = append(prefixes, normalized)
 	}
 	return prefixes, nil
+}
+
+// fourBytePrefix writes a range that names IPv4 addresses in the IPv6 form
+// (::ffff:10.0.0.0/104) as the four-byte range it is, because the address of
+// a request is always read in its four-byte form: a list written that way
+// would otherwise match nothing and trust no proxy at all.
+//
+// A range that covers more than IPv4 can be written as is is not one of
+// those, and is refused rather than quietly dropped.
+func fourBytePrefix(prefix netip.Prefix) (netip.Prefix, bool) {
+	if !prefix.Addr().Is4In6() {
+		return prefix.Masked(), true
+	}
+	bits := prefix.Bits() - 96
+	if bits < 0 {
+		return netip.Prefix{}, false
+	}
+	return netip.PrefixFrom(prefix.Addr().Unmap(), bits).Masked(), true
 }
 
 // describePrefixes renders the trusted list for an operator, without secrets.

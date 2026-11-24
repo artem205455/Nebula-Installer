@@ -65,6 +65,7 @@ func TestTheClientIsTheFirstHopThatIsNotATrustedProxy(t *testing.T) {
 		{"a forged hop before the proven one", "10.0.0.1:443", []string{"198.51.100.1, 203.0.113.7, 192.0.2.9"}, "", "203.0.113.7"},
 		{"two headers", "10.0.0.1:443", []string{"198.51.100.1", "203.0.113.7, 10.0.0.2"}, "", "203.0.113.7"},
 		{"a real address", "10.0.0.1:443", nil, "203.0.113.7", "203.0.113.7"},
+		{"a real address beside a chain", "10.0.0.1:443", []string{"203.0.113.7"}, "198.51.100.9", "203.0.113.7"},
 		{"nothing forwarded", "10.0.0.1:443", nil, "", "10.0.0.1"},
 		{"a chain that cannot be followed", "10.0.0.1:443", []string{"not-an-address"}, "", "10.0.0.1"},
 		{"an IPv4 address in an IPv6 form", "10.0.0.1:443", []string{"::ffff:203.0.113.7"}, "", "203.0.113.7"},
@@ -84,6 +85,21 @@ func TestTheClientIsTheFirstHopThatIsNotATrustedProxy(t *testing.T) {
 		if got := resolver.ip(request); got != testCase.want {
 			t.Fatalf("%s: ip = %q, want %q", testCase.name, got, testCase.want)
 		}
+	}
+}
+
+// TestAMappedRangeMatchesNothingHere is the boundary of the trusted list: the
+// configuration writes a range that names IPv4 addresses in the IPv6 form as
+// the four-byte range it is (§9.8), and an address is always read in four
+// bytes, so a mapped range that reached this resolver anyway matches no
+// address. Trusting no proxy is the safe answer, and the configuration
+// refuses the form that would trust every address.
+func TestAMappedRangeMatchesNothingHere(t *testing.T) {
+	resolver := newIPResolver([]netip.Prefix{prefixOf(t, "::ffff:10.0.0.0/104")})
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.RemoteAddr = "10.0.0.1:443"
+	if got := resolver.ip(request); got != "10.0.0.1" {
+		t.Fatalf("ip = %q, want the peer: a mapped range must not match", got)
 	}
 }
 

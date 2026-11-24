@@ -203,6 +203,56 @@ func TestLookupBatchRefusesBadInput(t *testing.T) {
 	}
 }
 
+// TestTheBatchAndTheSingleLookupHaveSeparateBudgets is §5: the batch and the
+// single lookup are two keys of one limiter, and neither spends the other's
+// budget. A refused batch spends its own window before its body is read, so a
+// client that sends a broken body cannot flood this service.
+func TestTheBatchAndTheSingleLookupHaveSeparateBudgets(t *testing.T) {
+	harness := newHarness(t)
+	single := "/v1/lookup/minecraft/" + randomUUID(t).String()
+	batch := map[string]any{"minecraftUuids": []string{randomUUID(t).String()}}
+	oneBatch := func() int {
+		return harness.request(t, http.MethodPost, "/v1/lookup/minecraft", batch, nil).Code
+	}
+	oneLookup := func() int {
+		return harness.get(t, single, nil).Code
+	}
+
+	// The batch spends its window, and the lookup keeps its own.
+	if code := oneBatch(); code != http.StatusOK {
+		t.Fatalf("the first batch = %d, want 200", code)
+	}
+	if code := oneBatch(); code != http.StatusTooManyRequests {
+		t.Fatalf("the second batch = %d, want 429", code)
+	}
+	if code := oneLookup(); code != http.StatusNotFound {
+		t.Fatalf("a spent batch took the lookup budget: %d", code)
+	}
+
+	// A batch that is refused spends the same window, because the window is
+	// spent before the body is read.
+	harness.clock.Advance(time.Minute)
+	empty := harness.request(t, http.MethodPost, "/v1/lookup/minecraft",
+		map[string]any{"minecraftUuids": []string{}}, nil)
+	wantStatus(t, empty, http.StatusBadRequest)
+	if code := oneBatch(); code != http.StatusTooManyRequests {
+		t.Fatalf("a refused batch did not spend its window: %d", code)
+	}
+
+	// The other way round: sixty single lookups do not take the batch's
+	// window.
+	harness.clock.Advance(time.Minute)
+	for i := 0; i < ruleLookup.Count; i++ {
+		if code := oneLookup(); code != http.StatusNotFound {
+			t.Fatalf("lookup %d = %d, want 404", i+1, code)
+		}
+	}
+	wantStatus(t, harness.get(t, single, nil), http.StatusTooManyRequests)
+	if code := oneBatch(); code != http.StatusOK {
+		t.Fatalf("a spent lookup took the batch budget: %d", code)
+	}
+}
+
 // TestPublicReadsAreLimited is §5: the lookup rule is 60 per minute per
 // address, and the refusal carries the Retry-After of §6.6.
 func TestPublicReadsAreLimited(t *testing.T) {

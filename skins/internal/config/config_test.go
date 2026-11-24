@@ -102,6 +102,27 @@ func TestFromEnvRefusesABadProxyList(t *testing.T) {
 	}
 }
 
+// TestFromEnvWritesAMappedRangeInFourBytes is §9.8: a proxy list written as
+// ::ffff:10.0.0.0/104 is the 10.0.0.0/8 it means, and the range that would be
+// every IPv4 address is refused rather than trusted whole.
+func TestFromEnvWritesAMappedRangeInFourBytes(t *testing.T) {
+	setEnv(t, map[string]string{EnvDSN: goodDSN, EnvTrustedProxies: "::ffff:10.0.0.0/104"})
+	cfg, err := FromEnv("test")
+	if err != nil {
+		t.Fatalf("FromEnv: %v", err)
+	}
+	if len(cfg.TrustedProxies) != 1 || cfg.TrustedProxies[0].String() != "10.0.0.0/8" {
+		t.Fatalf("TrustedProxies = %v, want 10.0.0.0/8", cfg.TrustedProxies)
+	}
+
+	for _, value := range []string{"::ffff:0:0/96", "::ffff:0:0/95"} {
+		setEnv(t, map[string]string{EnvDSN: goodDSN, EnvTrustedProxies: value})
+		if _, err := FromEnv("test"); err == nil {
+			t.Fatalf("TrustedProxies %q must be refused", value)
+		}
+	}
+}
+
 func TestFromEnvRefusesANonLoopbackListener(t *testing.T) {
 	setEnv(t, map[string]string{EnvDSN: goodDSN, EnvListen: "0.0.0.0:39082"})
 	if _, err := FromEnv("test"); err == nil {

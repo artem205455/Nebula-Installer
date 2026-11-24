@@ -157,7 +157,12 @@ func TestTheLogCarriesNoSecret(t *testing.T) {
 		"minecraftUuid": minecraft.String(),
 		"name":          "Kirill",
 		"return":        "http://127.0.0.1:51234/nebula",
-	}, nil)
+	}, map[string]string{
+		// A header the client wrote never becomes a log line: the log keeps
+		// the method, the route, the status and the duration (§9.9).
+		"X-Forwarded-For": "203.0.113.99",
+		"X-Real-IP":       "198.51.100.99",
+	})
 	wantStatus(t, started, http.StatusCreated)
 	begin := decodeBody[linkStartResponse](t, started)
 
@@ -186,6 +191,8 @@ func TestTheLogCarriesNoSecret(t *testing.T) {
 		{"the refresh token", answer.Tokens.Refresh},
 		{"the site session", "site-session-secret"},
 		{"the Minecraft UUID", minecraft.String()},
+		{"a forwarded header", "203.0.113.99"},
+		{"a real address header", "198.51.100.99"},
 	}
 	for _, secret := range secrets {
 		if strings.Contains(logs, secret.secret) {
@@ -225,6 +232,27 @@ func TestLinkStartRefusesBadInput(t *testing.T) {
 		if code := errorCode(t, recorder); code != "invalid_request" {
 			t.Fatalf("%s: error = %q, want invalid_request", testCase.name, code)
 		}
+	}
+}
+
+// TestTheJSONBodyIsBounded is §9: a JSON body larger than the endpoint
+// accepts is a 413 with the contract's shape, and it is never decoded.
+func TestTheJSONBodyIsBounded(t *testing.T) {
+	harness := newHarness(t)
+	huge := `{"minecraftUuid":"` + strings.Repeat("a", int(maxLinkBody)) +
+		`","name":"Kirill","return":"http://127.0.0.1:1/nebula"}`
+	recorder := harness.request(t, http.MethodPost, "/v1/link/start", huge, nil)
+	wantStatus(t, recorder, http.StatusRequestEntityTooLarge)
+	if code := errorCode(t, recorder); code != "too_large" {
+		t.Fatalf("error = %q, want too_large", code)
+	}
+
+	// The refresh endpoint reads its own, larger, body: eight kibibytes.
+	refresh := `{"refresh":"` + strings.Repeat("a", int(maxJSONBody)) + `"}`
+	bigger := harness.request(t, http.MethodPost, "/v1/tokens/refresh", refresh, nil)
+	wantStatus(t, bigger, http.StatusRequestEntityTooLarge)
+	if code := errorCode(t, bigger); code != "too_large" {
+		t.Fatalf("error = %q, want too_large", code)
 	}
 }
 

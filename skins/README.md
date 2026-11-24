@@ -71,8 +71,11 @@ The chain is followed from the closest hop to the client, and the first hop
 that is not a proxy is the answer: everything to its left was written by the
 client and is not believed, so a forged header cannot choose the window it is
 counted in. A header from a peer that is not a proxy is not read at all. A
-range that would trust every address (`0.0.0.0/0`, `::/0`) is refused at
-startup, because it would believe a header anyone can write.
+range that would trust every address (`0.0.0.0/0`, `::/0`, and the mapped
+`::ffff:0:0/96`, which is every IPv4 address) is refused at startup, because
+it would believe a header anyone can write. A range written in the mapped form
+(`::ffff:10.0.0.0/104`) is read as the four-byte range it is, `10.0.0.0/8`,
+because a request's address is always read in four bytes.
 
 ## The launcher's return address
 
@@ -98,6 +101,11 @@ therefore written as two rules, and the contract says so:
 
 The two budgets are separate keys of one limiter, so a batch never eats the
 sixty single lookups of a tab list, and the other way round.
+
+A batch spends its window before its body is read, so a client that sends an
+empty batch, one of 65 UUIDs or a body that is not JSON cannot flood this
+service: it waits for its own window, and the sixty single lookups of a tab
+list are never touched by it.
 
 ## Two things the contract leaves open
 
