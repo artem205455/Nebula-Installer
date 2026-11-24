@@ -2,10 +2,11 @@ package httpapi
 
 // The rates of docs/CONTRACT-SKINS.md §5, and the one place that answers 429.
 //
-// The key of a rule is either the peer address or the user's row id, and the
-// rule's name keeps two budgets of one key apart. Nothing here reads a request
-// header: a forwarded address without a trusted proxy is a value anyone can
-// write, so it is not counted.
+// The key of a rule is either the caller's address or the user's row id, and
+// the rule's name keeps two budgets of one key apart. The address comes from
+// the peer of the connection, and from a forwarded header only when that peer
+// is a configured proxy: a header a client writes on its own is never read, so
+// it cannot choose the window it is counted in (§9.8).
 
 import (
 	"net/http"
@@ -21,18 +22,19 @@ var (
 	rulePublicRead = ratelimit.Limit{Name: "public", Count: 120, Window: time.Minute, Message: "120 public reads per minute"}
 	// ruleLookup is a single Minecraft lookup: 60 per minute per address.
 	ruleLookup = ratelimit.Limit{Name: "lookup", Count: 60, Window: time.Minute, Message: "60 lookups per minute"}
-	// ruleLookupBatch is a batch.
+	// ruleLookupBatch is a batch: one per minute per address, whatever its
+	// size, and at most 64 UUIDs in it.
 	//
-	// §5 says "lookup 60/min per IP; batch counts as 64", which cannot hold:
-	// a batch of 64 never fits a budget of 60, so every batch would be
-	// refused. The batch therefore spends its 64 against a budget of 64, which
-	// is one batch per minute, and the contract's inconsistency is recorded
-	// in skins/README.md.
+	// §5 says "lookup 60/min per IP; batch counts as 64", which cannot both
+	// hold: a batch of 64 never fits a budget of 60, so every batch would be
+	// refused. The batch therefore has its own rule of one a minute, which is
+	// the 64 of that sentence spent at once, and the rule is written down in
+	// docs/CONTRACT-SKINS.md.
 	ruleLookupBatch = ratelimit.Limit{
 		Name:    "lookup-batch",
 		Count:   64,
 		Window:  time.Minute,
-		Message: "one batch lookup per minute (a batch counts as 64 lookups)",
+		Message: "one batch per minute (a batch counts as 64 lookups)",
 	}
 	// ruleAuth is the start, the poll, the confirmation and the refresh: 20
 	// per second per address.

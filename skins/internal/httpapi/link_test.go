@@ -213,6 +213,10 @@ func TestLinkStartRefusesBadInput(t *testing.T) {
 		{"a name with a dash", map[string]any{"minecraftUuid": good, "name": "Kir-ill", "return": "http://127.0.0.1:1/nebula"}},
 		{"a return that is not an address", map[string]any{"minecraftUuid": good, "name": "Kirill", "return": "not an address"}},
 		{"a return with another scheme", map[string]any{"minecraftUuid": good, "name": "Kirill", "return": "file:///etc/passwd"}},
+		{"a return to another host", map[string]any{"minecraftUuid": good, "name": "Kirill", "return": "http://example.com:51234/nebula"}},
+		{"a return to a public address", map[string]any{"minecraftUuid": good, "name": "Kirill", "return": "http://8.8.8.8:53/nebula"}},
+		{"a return without a port", map[string]any{"minecraftUuid": good, "name": "Kirill", "return": "http://localhost/nebula"}},
+		{"a return with a fragment", map[string]any{"minecraftUuid": good, "name": "Kirill", "return": "http://localhost:51234/nebula#evil"}},
 		{"a body that is not JSON", "this is not JSON"},
 	}
 	for _, testCase := range cases {

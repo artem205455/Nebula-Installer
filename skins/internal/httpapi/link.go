@@ -9,9 +9,12 @@ package httpapi
 
 import (
 	"errors"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -76,7 +79,7 @@ func (s *Server) handleLinkStart(w http.ResponseWriter, r *http.Request) {
 	if !allowed(w, r, http.MethodPost) {
 		return
 	}
-	if !s.allow(w, "auth:"+clientIP(r), ruleAuth, 1) {
+	if !s.allow(w, "auth:"+s.ip(r), ruleAuth, 1) {
 		return
 	}
 
@@ -150,7 +153,7 @@ func (s *Server) handleLinkState(w http.ResponseWriter, r *http.Request) {
 	if !allowed(w, r, http.MethodGet) {
 		return
 	}
-	if !s.allow(w, "auth:"+clientIP(r), ruleAuth, 1) {
+	if !s.allow(w, "auth:"+s.ip(r), ruleAuth, 1) {
 		return
 	}
 
@@ -218,7 +221,7 @@ func (s *Server) handleLinkConfirm(w http.ResponseWriter, r *http.Request) {
 	if !allowed(w, r, http.MethodPost) {
 		return
 	}
-	if !s.allow(w, "auth:"+clientIP(r), ruleAuth, 1) {
+	if !s.allow(w, "auth:"+s.ip(r), ruleAuth, 1) {
 		return
 	}
 
@@ -298,25 +301,92 @@ func siteSession(r *http.Request) (string, bool) {
 	return value, true
 }
 
-// validReturnURL checks the launcher's loopback address: an absolute http or
-// https URL that fits the column of §3.
+// validReturnURL checks the launcher's loopback callback (§6.2, §9.8).
+//
+// The launcher listens on this machine and nowhere else, so the address a
+// person is sent back to must be one of this machine's own: localhost, an
+// address in 127.0.0.0/8 or ::1, with a port it may listen on and a plain
+// path. A public name or address is refused, because a linking code is what
+// an attacker would use to send a person somewhere of their choosing.
 func validReturnURL(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > maxReturnURL {
 		return "", false
 	}
+	// A backslash is a separator in a browser and a plain character in
+	// net/url, and a fragment is a second address inside the first, so both
+	// are refused before anything is parsed.
+	if strings.ContainsAny(raw, "\\#") {
+		return "", false
+	}
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" {
+	if err != nil || parsed.Opaque != "" || parsed.User != nil || parsed.Host == "" {
 		return "", false
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "http" && scheme != "https" {
 		return "", false
 	}
-	if parsed.User != nil {
+	host, port, err := net.SplitHostPort(parsed.Host)
+	if err != nil {
+		// An address without a port means 80 or 443, where the launcher
+		// does not listen.
+		return "", false
+	}
+	if !validPort(port) || !loopbackHost(host) {
+		return "", false
+	}
+	if !validCallbackPath(parsed.Path) {
 		return "", false
 	}
 	return raw, true
+}
+
+// validPort is a whole port between 1 and 65535, without a sign or a space.
+func validPort(port string) bool {
+	if port == "" || strings.TrimSpace(port) != port {
+		return false
+	}
+	for _, char := range port {
+		if char < '0' || char > '9' {
+			return false
+		}
+	}
+	number, err := strconv.Atoi(port)
+	return err == nil && number >= 1 && number <= 65535
+}
+
+// loopbackHost is localhost, an address in 127.0.0.0/8, or ::1.
+func loopbackHost(host string) bool {
+	host = strings.TrimSpace(strings.Trim(host, "[]"))
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	address, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	return address.Unmap().IsLoopback()
+}
+
+// validCallbackPath is an absolute path without the ambiguity of a doubled
+// slash, a parent step or a control character.
+func validCallbackPath(path string) bool {
+	if path == "" {
+		return true
+	}
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return false
+	}
+	if strings.Contains(path, "..") || strings.Contains(path, "//") || strings.Contains(path, "\\") {
+		return false
+	}
+	for _, char := range path {
+		if char < 0x20 || char == 0x7F {
+			return false
+		}
+	}
+	return true
 }
 
 // normalizeCode is the code as it is typed and as it was made: upper case,

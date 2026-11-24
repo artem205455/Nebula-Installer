@@ -12,8 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -47,6 +47,9 @@ type Config struct {
 	Now func() time.Time
 	// Limiter is the limiter, which a test replaces with its own clock.
 	Limiter *ratelimit.Limiter
+	// TrustedProxies are the proxies whose forwarded address is believed
+	// (§5). A request from any other address is counted by its own.
+	TrustedProxies []netip.Prefix
 }
 
 // Server is the state one handler holds.
@@ -59,6 +62,7 @@ type Server struct {
 	publicBaseURL string
 	now           func() time.Time
 	limits        *ratelimit.Limiter
+	ips           *ipResolver
 }
 
 // New builds the service's handler: every route of §6, the contract's JSON
@@ -73,6 +77,7 @@ func New(cfg Config) http.Handler {
 		publicBaseURL: strings.TrimRight(strings.TrimSpace(cfg.PublicBaseURL), "/"),
 		now:           cfg.Now,
 		limits:        cfg.Limiter,
+		ips:           newIPResolver(cfg.TrustedProxies),
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()
@@ -269,15 +274,10 @@ func bearerToken(r *http.Request) (string, bool) {
 	return value, true
 }
 
-// clientIP is the address a rate limit is counted against: the peer of the
-// connection, never a header, because a forwarded header without a trusted
-// proxy is a value anyone can write.
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err != nil {
-		return strings.TrimSpace(r.RemoteAddr)
-	}
-	return host
+// ip is the address a request's rate limit is counted against (§5): the
+// client behind a trusted proxy, and the peer otherwise.
+func (s *Server) ip(r *http.Request) string {
+	return s.ips.ip(r)
 }
 
 // fail answers a failure of this service's own without echoing it: the caller

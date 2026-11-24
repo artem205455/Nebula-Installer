@@ -54,6 +54,51 @@ the contract's JSON `404`, a method a route does not serve answers its JSON
 An attempt that expired is pruned a day later, not at once, so a launcher that
 polls late is told the attempt is over rather than that it never existed.
 
+## Behind the reverse proxy
+
+The API binds `127.0.0.1:39082` and a reverse proxy publishes it, so the peer
+of every request is the proxy and not the client. A rate limit is then counted
+against the address in `X-Forwarded-For` or `X-Real-IP` **only** when that
+peer is on `SKINS_TRUSTED_PROXIES`:
+
+```
+SKINS_TRUSTED_PROXIES=127.0.0.0/8,::1/128     # the default: the proxy on this machine
+SKINS_TRUSTED_PROXIES=10.1.2.0/24,127.0.0.1    # a proxy on another host, and the local one
+SKINS_TRUSTED_PROXIES=none                    # no proxy: the peer is the client
+```
+
+The chain is followed from the closest hop to the client, and the first hop
+that is not a proxy is the answer: everything to its left was written by the
+client and is not believed, so a forged header cannot choose the window it is
+counted in. A header from a peer that is not a proxy is not read at all. A
+range that would trust every address (`0.0.0.0/0`, `::/0`) is refused at
+startup, because it would believe a header anyone can write.
+
+## The launcher's return address
+
+`POST /v1/link/start` carries the launcher's loopback callback, and only a
+loopback address is accepted: `localhost`, an address in `127.0.0.0/8` or
+`::1`, with a port it may listen on and a plain path. A public name or
+address, userinfo, a missing or unusable port, a fragment and a path that
+climbs out of the callback are all refused with `400 invalid_request`,
+because a linking code must not be able to send a person to a machine of
+someone else's.
+
+## The batch lookup
+
+`POST /v1/lookup/minecraft` carries up to 64 UUIDs. §5 of the contract says
+"lookup 60/min per IP; batch counts as 64", which cannot both hold: a batch of
+64 never fits a budget of 60, so every batch would be refused. The rule is
+therefore written as two rules, and the contract says so:
+
+| Request | Budget |
+| --- | --- |
+| `GET /v1/lookup/minecraft/{uuid}` | 60 per minute per address |
+| `POST /v1/lookup/minecraft` | 1 batch per minute per address, which is its 64 spent at once, and at most 64 UUIDs in it |
+
+The two budgets are separate keys of one limiter, so a batch never eats the
+sixty single lookups of a tab list, and the other way round.
+
 ## Two things the contract leaves open
 
 Both are implemented the safe way and reported, not hidden:
@@ -63,10 +108,8 @@ Both are implemented the safe way and reported, not hidden:
    `0002_link_code_hash.sql` adds `code_hash BINARY(32)` and a unique key,
    additively: no table of `0001` is dropped, retyped or rewritten. Only the
    SHA-256 is stored, exactly like `tokens.token_hash`.
-2. **The batch lookup budget (§5).** "lookup 60/min per IP; batch counts as 64"
-   cannot both hold: a batch of 64 never fits 60, so every batch would be
-   refused. The batch has its own rule of 64 per minute, which is one batch a
-   minute, and says so in its own `429` message.
+2. **The batch budget (§5).** Resolved as the two rules above, and the
+   contract's own wording is updated to match.
 
 ## The account verifier
 
@@ -120,6 +163,8 @@ SKINS_REQUIRE_DB=1 SKINS_TEST_DSN='…' \
 | `skinfile` | 64×64, 64×32, the slim strip, a JPEG, a truncated PNG, 65536 bytes, the canonical re-encode and its digest |
 | `storage` | the content-addressed path, an atomic write, a second write, a path outside the directory |
 | `siteauth` | `Unconfigured` refuses everything |
+| `httpapi` (proxy) | a trusted proxy, an untrusted one, a forged header, a chain of hops |
+| `httpapi` (return URL) | the loopback addresses the launcher uses, and every address that would send a person elsewhere |
 | `store`, `httpapi` | **need MySQL**: they skip locally and CI sets `SKINS_REQUIRE_DB=1`, so a run without a database cannot be green |
 
 The MySQL tests apply the real migrations to a real server and then assert what
@@ -127,8 +172,8 @@ the server answers: the contract's tables and columns, one user for one
 Minecraft UUID under concurrent confirmations, one pair for one attempt, the
 rotation of a refresh token and the revocation of its family on reuse, the
 slim strip refused, the digest of the served file, `ETag` and `304`, the batch
-in the request's order, and that no token, code, state or session reaches the
-log.
+in the request's order, two clients behind one trusted proxy with two windows,
+and that no token, code, state or session reaches the log.
 
 The HTTP tests drive the real handler over a real MySQL with a mock site
 verifier, so a route that is not wired fails them. What they cannot cover is a

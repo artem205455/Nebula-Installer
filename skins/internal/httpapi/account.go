@@ -49,7 +49,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	if !allowed(w, r, http.MethodPost) {
 		return
 	}
-	if !s.allow(w, "auth:"+clientIP(r), ruleAuth, 1) {
+	if !s.allow(w, "auth:"+s.ip(r), ruleAuth, 1) {
 		return
 	}
 	var request refreshRequest

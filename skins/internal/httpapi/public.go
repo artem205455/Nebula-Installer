@@ -46,7 +46,7 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	if !allowed(w, r, http.MethodGet) {
 		return
 	}
-	if !s.allow(w, "public:"+clientIP(r), rulePublicRead, 1) {
+	if !s.allow(w, "public:"+s.ip(r), rulePublicRead, 1) {
 		return
 	}
 	uuid, ok := pathUUID(w, r)
@@ -79,7 +79,7 @@ func (s *Server) handleSkinPNG(w http.ResponseWriter, r *http.Request) {
 	if !allowed(w, r, http.MethodGet) {
 		return
 	}
-	if !s.allow(w, "public:"+clientIP(r), rulePublicRead, 1) {
+	if !s.allow(w, "public:"+s.ip(r), rulePublicRead, 1) {
 		return
 	}
 	uuid, ok := pathUUID(w, r)
@@ -129,7 +129,7 @@ func (s *Server) handleLookupOne(w http.ResponseWriter, r *http.Request) {
 	if !allowed(w, r, http.MethodGet) {
 		return
 	}
-	if !s.allow(w, "lookup:"+clientIP(r), ruleLookup, 1) {
+	if !s.allow(w, "lookup:"+s.ip(r), ruleLookup, 1) {
 		return
 	}
 	uuid, ok := pathUUID(w, r)
@@ -165,9 +165,10 @@ func (s *Server) handleLookupBatch(w http.ResponseWriter, r *http.Request) {
 	if !allowed(w, r, http.MethodPost) {
 		return
 	}
-	// A batch counts as 64 lookups (§5), which is why it has its own rule:
-	// 64 does not fit a budget of 60.
-	if !s.allow(w, "lookup-batch:"+clientIP(r), ruleLookupBatch, maxLookupUUIDs) {
+	// One batch is one request per address per minute (§5), however many
+	// UUIDs it holds: 64 lookups never fit the budget of 60, so the batch
+	// spends its own and the single lookup keeps its 60.
+	if !s.allow(w, "lookup-batch:"+s.ip(r), ruleLookupBatch, maxLookupUUIDs) {
 		return
 	}
 

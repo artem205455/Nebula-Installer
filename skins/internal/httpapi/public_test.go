@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -252,6 +253,47 @@ func TestThePublicProfileNeverCarriesALink(t *testing.T) {
 	}
 	if strings.Contains(body, "email") {
 		t.Fatalf("the public profile names an email: %s", body)
+	}
+}
+
+// TestTheWindowIsTheClientBehindATrustedProxy is §5 and §9.8 over the real
+// handler: two clients behind one proxy have two windows.
+func TestTheWindowIsTheClientBehindATrustedProxy(t *testing.T) {
+	harness := newHarnessWith(t, &siteMock{}, []netip.Prefix{prefixOf(t, "192.0.2.0/24")})
+	body := map[string]any{"minecraftUuids": []string{randomUUID(t).String()}}
+	batch := func(forwarded string) int {
+		headers := map[string]string{"X-Forwarded-For": forwarded}
+		return harness.request(t, http.MethodPost, "/v1/lookup/minecraft", body, headers).Code
+	}
+
+	// Every httptest request comes from 192.0.2.1, which is on the trusted
+	// list, so the forwarded address is read.
+	if code := batch("203.0.113.7"); code != http.StatusOK {
+		t.Fatalf("the first client = %d, want 200", code)
+	}
+	if code := batch("203.0.113.7"); code != http.StatusTooManyRequests {
+		t.Fatalf("the same client again = %d, want 429", code)
+	}
+	if code := batch("203.0.113.8"); code != http.StatusOK {
+		t.Fatalf("another client = %d, want 200", code)
+	}
+}
+
+// TestAForgedHeaderCannotChooseTheWindow is the other half of §9.8: without a
+// trusted proxy the header is not read, so two forgeries are one window.
+func TestAForgedHeaderCannotChooseTheWindow(t *testing.T) {
+	harness := newHarness(t)
+	body := map[string]any{"minecraftUuids": []string{randomUUID(t).String()}}
+	batch := func(forwarded string) int {
+		headers := map[string]string{"X-Forwarded-For": forwarded}
+		return harness.request(t, http.MethodPost, "/v1/lookup/minecraft", body, headers).Code
+	}
+
+	if code := batch("203.0.113.7"); code != http.StatusOK {
+		t.Fatalf("the first batch = %d, want 200", code)
+	}
+	if code := batch("203.0.113.8"); code != http.StatusTooManyRequests {
+		t.Fatalf("a forged header opened a new window: %d, want 429", code)
 	}
 }
 

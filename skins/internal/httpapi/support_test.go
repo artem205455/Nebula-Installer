@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -131,17 +132,25 @@ type harness struct {
 	logs     *bytes.Buffer
 }
 
-// newHarness builds the handler with a mock site verifier.
+// newHarness builds the handler with a mock site verifier and no trusted
+// proxy, so a forwarded header is never read.
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	site := &siteMock{}
-	built := newHarnessWithSite(t, site)
+	built := newHarnessWith(t, site, nil)
 	built.site = site
 	return built
 }
 
 // newHarnessWithSite builds the handler with the verifier a test chooses.
 func newHarnessWithSite(t *testing.T, site siteauth.Provider) *harness {
+	t.Helper()
+	return newHarnessWith(t, site, nil)
+}
+
+// newHarnessWith builds the handler with a verifier and a trusted proxy list:
+// nil trusts no proxy, so the peer of the connection is the address counted.
+func newHarnessWith(t *testing.T, site siteauth.Provider, trusted []netip.Prefix) *harness {
 	t.Helper()
 	database := testDatabase(t)
 	files, err := storage.Prepare(t.TempDir())
@@ -151,14 +160,15 @@ func newHarnessWithSite(t *testing.T, site siteauth.Provider) *harness {
 	clock := newTestClock()
 	logs := &bytes.Buffer{}
 	handler := New(Config{
-		Checks:        health.Checker{Version: "test"},
-		Store:         database,
-		Files:         files,
-		Site:          site,
-		Logger:        logx.NewWith(logs, false),
-		PublicBaseURL: "https://skins.example.test",
-		Now:           clock.Now,
-		Limiter:       ratelimit.New(clock.Now),
+		Checks:         health.Checker{Version: "test"},
+		Store:          database,
+		Files:          files,
+		Site:           site,
+		Logger:         logx.NewWith(logs, false),
+		PublicBaseURL:  "https://skins.example.test",
+		Now:            clock.Now,
+		Limiter:        ratelimit.New(clock.Now),
+		TrustedProxies: trusted,
 	})
 	return &harness{
 		handler:  handler,
