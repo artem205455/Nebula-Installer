@@ -1,9 +1,11 @@
 package brandicon
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image/png"
 	"os"
 )
 
@@ -192,4 +194,281 @@ func directoryEntryIDs(data []byte, offset int) ([]resourceEntry, error) {
 		out = append(out, entry)
 	}
 	return out, nil
+}
+
+
+/* ---------- the icon an executable really carries ---------- */
+
+// icoFrame is one image of a Windows icon file.
+type icoFrame struct {
+	width int
+	data  []byte
+}
+
+// parseICO reads the directory of an icon file and returns its frames.
+func parseICO(data []byte) ([]icoFrame, error) {
+	if len(data) < 6 || binary.LittleEndian.Uint16(data[2:4]) != 1 {
+		return nil, errors.New("not a Windows icon")
+	}
+	count := int(binary.LittleEndian.Uint16(data[4:6]))
+	if count <= 0 || 6+count*16 > len(data) {
+		return nil, errors.New("the icon directory is truncated")
+	}
+	out := make([]icoFrame, 0, count)
+	for i := 0; i < count; i++ {
+		at := 6 + i*16
+		width := int(data[at])
+		if width == 0 {
+			width = 256 // the format stores 256 as 0
+		}
+		size := int(binary.LittleEndian.Uint32(data[at+8 : at+12]))
+		offset := int(binary.LittleEndian.Uint32(data[at+12 : at+16]))
+		if size <= 0 || offset < 0 || offset+size > len(data) {
+			return nil, errors.New("an icon frame points outside the file")
+		}
+		out = append(out, icoFrame{width: width, data: data[offset : offset+size]})
+	}
+	return out, nil
+}
+
+// CheckLogoFrames refuses an icon that cannot be the Nebula mark.
+//
+// The framework's default is a white square with a grey W; the mark is blue and
+// cyan. A frame with almost no blue is somebody else's icon, whatever the PE
+// resource directory says about it.
+func CheckLogoFrames(ico []byte) (float64, error) {
+	frames, err := parseICO(ico)
+	if err != nil {
+		return 0, err
+	}
+	largest := frames[0]
+	for _, f := range frames {
+		if f.width > largest.width {
+			largest = f
+		}
+	}
+	img, err := png.Decode(bytes.NewReader(largest.data))
+	if err != nil {
+		return 0, fmt.Errorf("the %d px frame is not a PNG: %w", largest.width, err)
+	}
+	blue, total := 0, 0
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r16, _, b16, _ := img.At(x, y).RGBA()
+			total++
+			if int(b16>>8) > int(r16>>8)+30 && b16>>8 > 60 {
+				blue++
+			}
+		}
+	}
+	if total == 0 {
+		return 0, errors.New("the largest frame is empty")
+	}
+	share := 100 * float64(blue) / float64(total)
+	if blue*10 < total {
+		return share, fmt.Errorf(
+			"the %d px frame is only %.1f%% blue, so it is not the Nebula mark",
+			largest.width, share)
+	}
+	return share, nil
+}
+
+// IconMatch is what an executable and a generated icon have in common.
+type IconMatch struct {
+	Frames  int
+	Matched int
+	Blue    float64
+}
+
+// VerifyIcon compares the icon images embedded in an executable with the icon
+// file the build generated, and checks that the file really shows the mark.
+//
+// Byte equality alone would be enough if the resource compiler copied the bytes,
+// but it is allowed to re-encode them, so each frame is compared by its pixels
+// with a small tolerance: a re-encoded copy of our mark matches, and the
+// framework's default W does not.
+func VerifyIcon(exePath, icoPath string) (IconMatch, error) {
+	ico, err := os.ReadFile(icoPath)
+	if err != nil {
+		return IconMatch{}, err
+	}
+	frames, err := parseICO(ico)
+	if err != nil {
+		return IconMatch{}, fmt.Errorf("%s: %w", icoPath, err)
+	}
+	blue, err := CheckLogoFrames(ico)
+	if err != nil {
+		return IconMatch{}, fmt.Errorf("%s: %w", icoPath, err)
+	}
+
+	exe, err := os.ReadFile(exePath)
+	if err != nil {
+		return IconMatch{}, err
+	}
+	images, err := iconImagesFromPE(exe)
+	if err != nil {
+		return IconMatch{}, fmt.Errorf("%s: %w", exePath, err)
+	}
+	if len(images) == 0 {
+		return IconMatch{}, fmt.Errorf("%s carries no icon images", exePath)
+	}
+
+	used := make([]bool, len(images))
+	matched := 0
+	for _, frame := range frames {
+		for i, image := range images {
+			if used[i] || !frameMatches(frame.data, image) {
+				continue
+			}
+			used[i] = true
+			matched++
+			break
+		}
+	}
+	if matched != len(frames) {
+		return IconMatch{}, fmt.Errorf(
+			"%s carries %d of the %d frames from %s: its icon is a different image",
+			exePath, matched, len(frames), icoPath)
+	}
+	return IconMatch{Frames: len(frames), Matched: matched, Blue: blue}, nil
+}
+
+// frameMatches compares two icon frames by their pixels. A frame that is not a
+// PNG falls back to byte equality.
+func frameMatches(ours, theirs []byte) bool {
+	if bytes.Equal(ours, theirs) {
+		return true
+	}
+	ourImg, err := png.Decode(bytes.NewReader(ours))
+	if err != nil {
+		return false
+	}
+	theirImg, err := png.Decode(bytes.NewReader(theirs))
+	if err != nil {
+		return false
+	}
+	if ourImg.Bounds() != theirImg.Bounds() {
+		return false
+	}
+	var sum, count int64
+	b := ourImg.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			or, og, ob, oa := ourImg.At(x, y).RGBA()
+			tr, tg, tb, ta := theirImg.At(x, y).RGBA()
+			sum += absDiff(or, tr) + absDiff(og, tg) + absDiff(ob, tb) + absDiff(oa, ta)
+			count += 4
+		}
+	}
+	if count == 0 {
+		return false
+	}
+	// An average difference of 8 out of 65535 is less than a rounding step per
+	// channel; anything larger is a different picture.
+	return sum/count <= 8<<8
+}
+
+func absDiff(a, b uint32) int64 {
+	if a > b {
+		return int64(a - b)
+	}
+	return int64(b - a)
+}
+
+// resourceDirEntry is one entry of a resource directory: its id, and the file
+// offset of the subdirectory below it, or zero when the entry is data.
+type resourceDirEntry struct {
+	id    uint32
+	child int
+}
+
+// readResourceDir lists one resource directory.
+func readResourceDir(data []byte, offset int) ([]resourceDirEntry, error) {
+	if offset < 0 || offset+16 > len(data) {
+		return nil, errors.New("a resource directory is truncated")
+	}
+	named := int(binary.LittleEndian.Uint16(data[offset+12 : offset+14]))
+	ids := int(binary.LittleEndian.Uint16(data[offset+14 : offset+16]))
+	total := named + ids
+	if total <= 0 || total > 4096 {
+		return nil, errors.New("a resource directory has an implausible entry count")
+	}
+	out := make([]resourceDirEntry, 0, total)
+	for i := 0; i < total; i++ {
+		at := offset + 16 + i*8
+		if at+8 > len(data) {
+			return nil, errors.New("a resource entry is truncated")
+		}
+		entry := resourceDirEntry{id: binary.LittleEndian.Uint32(data[at : at+4])}
+		child := binary.LittleEndian.Uint32(data[at+4 : at+8])
+		if child&0x80000000 != 0 {
+			entry.child = offset + int(child&0x7fffffff)
+		}
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+// iconImagesFromPE returns the bytes of every RT_ICON image in an executable,
+// which is what the resource compiler embedded for the icon.
+func iconImagesFromPE(data []byte) ([][]byte, error) {
+	peOffset, err := peHeaderOffset(data)
+	if err != nil {
+		return nil, err
+	}
+	sectionTable, optionalStart, sectionCount, err := sectionTableOffset(data, peOffset)
+	if err != nil {
+		return nil, err
+	}
+	resourceRVA, _, err := resourceDirectoryEntry(data, optionalStart)
+	if err != nil {
+		return nil, err
+	}
+	if resourceRVA == 0 {
+		return nil, errors.New("the executable has no resource directory")
+	}
+	root, err := rvaToOffset(data, sectionTable, sectionCount, resourceRVA)
+	if err != nil {
+		return nil, err
+	}
+	types, err := readResourceDir(data, root)
+	if err != nil {
+		return nil, err
+	}
+
+	const rtIcon = 3
+	var images [][]byte
+	for _, kind := range types {
+		if kind.id != rtIcon || kind.child == 0 {
+			continue
+		}
+		names, err := readResourceDir(data, kind.child)
+		if err != nil {
+			continue
+		}
+		for _, name := range names {
+			if name.child == 0 {
+				continue
+			}
+			langs, err := readResourceDir(data, name.child)
+			if err != nil {
+				continue
+			}
+			for _, lang := range langs {
+				// The leaf is a data entry: RVA, size, code page, reserved.
+				if lang.child == 0 || lang.child+16 > len(data) {
+					continue
+				}
+				rva := binary.LittleEndian.Uint32(data[lang.child : lang.child+4])
+				size := int(binary.LittleEndian.Uint32(data[lang.child+4 : lang.child+8]))
+				at, err := rvaToOffset(data, sectionTable, sectionCount, rva)
+				if err != nil || size <= 0 || at+size > len(data) {
+					continue
+				}
+				images = append(images, data[at:at+size])
+			}
+		}
+	}
+	return images, nil
 }

@@ -1,12 +1,13 @@
-// Command nebula-brandicon proves that a built Windows executable really carries
-// the Nebula icon in its PE resources.
+// Command nebula-brandicon proves that a built Windows executable carries the
+// Nebula icon itself, not merely an icon resource.
 //
-// The icon itself is produced from the project's own PNG by cmd/nebula-icon;
-// this command is the check that the build embedded it, because a Wails
-// application without resources silently falls back to the framework's icon and
-// looks like somebody else's program in Explorer.
+// The framework ships a default icon — a white square with a grey W — and that
+// default is a perfectly valid RT_GROUP_ICON/RT_ICON pair, so counting resources
+// proves nothing. This command compares the images inside the executable with the
+// icon file the build generated from frontend/dist/logo.png, frame by frame, by
+// their pixels, and refuses an executable that carries a different picture.
 //
-//	go run ./cmd/nebula-brandicon -verify-pe build/bin/NebulaInstaller.exe
+//	go run ./cmd/nebula-brandicon -verify-pe build/bin/NebulaInstaller.exe -ico build/windows/icon.ico
 package main
 
 import (
@@ -19,6 +20,7 @@ import (
 
 func main() {
 	verify := flag.String("verify-pe", "", "the Windows executable to inspect")
+	icoPath := flag.String("ico", "build/windows/icon.ico", "the icon the build generated from the logo")
 	flag.Parse()
 
 	if *verify == "" {
@@ -26,15 +28,12 @@ func main() {
 		os.Exit(2)
 	}
 
-	icons, err := brandicon.InspectPEIcon(*verify)
+	match, err := brandicon.VerifyIcon(*verify, *icoPath)
 	if err != nil {
-		fail("%s: %v", *verify, err)
+		fail("%v", err)
 	}
-	if !icons.HasIcon() {
-		fail("%s carries no icon resources (groups=%d, images=%d)", *verify, icons.Groups, icons.Images)
-	}
-	fmt.Printf("%s carries the Nebula icon: %d icon group(s), %d image(s)\n",
-		*verify, icons.Groups, icons.Images)
+	fmt.Printf("%s carries the Nebula icon: %d of %d frames match %s (%.1f%% blue)\n",
+		*verify, match.Matched, match.Frames, *icoPath, match.Blue)
 }
 
 func fail(format string, args ...any) {

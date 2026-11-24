@@ -1,7 +1,11 @@
 package brandicon
 
 import (
+	"bytes"
 	"encoding/binary"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -125,4 +129,80 @@ func buildTestPE(t *testing.T, groups, images int) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+
+// TestCheckLogoFramesRejectsTheFrameworkIcon is the check that was missing:
+// the framework's default is a white square with a grey W, and it is a valid
+// icon pair, so only the pixels can tell it from the mark.
+func TestCheckLogoFramesRejectsTheFrameworkIcon(t *testing.T) {
+	// The mark: blue on a transparent field.
+	mark := buildTestICO(t, color.NRGBA{}, color.NRGBA{R: 22, G: 140, B: 255, A: 255})
+	if _, err := CheckLogoFrames(mark); err != nil {
+		t.Fatalf("the blue mark was rejected: %v", err)
+	}
+
+	// The framework's default: white with a grey W, fully opaque.
+	framework := buildTestICO(t,
+		color.NRGBA{R: 244, G: 244, B: 244, A: 255},
+		color.NRGBA{R: 60, G: 60, B: 60, A: 255})
+	if _, err := CheckLogoFrames(framework); err == nil {
+		t.Fatal("the white and grey framework icon was accepted as the mark")
+	}
+}
+
+func TestParseICORejectsJunk(t *testing.T) {
+	if _, err := parseICO([]byte("not an icon")); err == nil {
+		t.Fatal("junk was accepted as a Windows icon")
+	}
+}
+
+// buildTestICO builds a multi-size icon with a transparent or white field and a
+// coloured square in the middle, which is enough to check the colour test.
+func buildTestICO(t *testing.T, bg, fg color.NRGBA) []byte {
+	t.Helper()
+	sizes := []int{16, 24, 32, 48, 64, 128, 256}
+	frames := make([][]byte, len(sizes))
+	for i, size := range sizes {
+		img := image.NewNRGBA(image.Rect(0, 0, size, size))
+		for y := 0; y < size; y++ {
+			for x := 0; x < size; x++ {
+				c := bg
+				if x >= size/4 && x < 3*size/4 && y >= size/4 && y < 3*size/4 {
+					c = fg
+				}
+				img.SetNRGBA(x, y, c)
+			}
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		frames[i] = buf.Bytes()
+	}
+
+	header := 6 + 16*len(sizes)
+	total := header
+	for _, f := range frames {
+		total += len(f)
+	}
+	out := make([]byte, 0, total)
+	out = append(out, 0, 0, 1, 0, byte(len(sizes)), 0)
+	offset := header
+	for i, size := range sizes {
+		dim := byte(size)
+		if size >= 256 {
+			dim = 0
+		}
+		out = append(out, dim, dim, 0, 0, 1, 0, 32, 0)
+		var entry [8]byte
+		binary.LittleEndian.PutUint32(entry[0:4], uint32(len(frames[i])))
+		binary.LittleEndian.PutUint32(entry[4:8], uint32(offset))
+		out = append(out, entry[:]...)
+		offset += len(frames[i])
+	}
+	for _, f := range frames {
+		out = append(out, f...)
+	}
+	return out
 }

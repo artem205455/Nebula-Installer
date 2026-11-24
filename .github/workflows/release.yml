@@ -110,8 +110,8 @@ jobs:
           fi
           sha256sum "$exe" > "$exe.sha256"
           cat "$exe.sha256"
-          # Never publish an executable whose icon is the framework default.
-          go run ./cmd/nebula-brandicon -verify-pe "$exe"
+          # Never publish an executable whose icon is not the mark.
+          go run ./cmd/nebula-brandicon -verify-pe "$exe" -ico build/windows/icon.ico
 
       # The installer itself stays in this private repository; the website serves
       # NebulaInstaller.exe, and the releases page is where it is picked from.
