@@ -6,6 +6,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/hex"
 	"net/http"
 	"testing"
 
@@ -109,6 +110,83 @@ func TestTheGameAsksForCosmeticsInOneBatch(t *testing.T) {
 	}
 	if microsoft.Skin != nil || microsoft.Cape != nil {
 		t.Fatalf("a Microsoft account carries Nebula cosmetics: %+v", microsoft)
+	}
+}
+
+// TestTheVersionChangesWithTheSkin is the promise a client caches on (§6.4):
+// the same answer twice carries the same version, and a new skin carries
+// another one — the row's own timestamp counts whole seconds, so the version
+// names the entries it shows and a change inside one second is still a change.
+func TestTheVersionChangesWithTheSkin(t *testing.T) {
+	ctx := context.Background()
+	base := newHarness(t)
+	nebulaUser, err := base.database.CreateNebulaAccount(ctx, randomUUID(t), "Night")
+	if err != nil {
+		t.Fatalf("CreateNebulaAccount: %v", err)
+	}
+
+	setCurrentSkin := func(seed byte) store.Skin {
+		t.Helper()
+		image, err := skinfile.Validate(pngBytes(t, 64, 64, false, seed), skinfile.ModelClassic)
+		if err != nil {
+			t.Fatalf("skinfile.Validate: %v", err)
+		}
+		skin, _, err := base.database.SetCurrentSkin(ctx, nebulaUser.ID, store.SkinUpload{
+			SHA256: image.SHA256,
+			Bytes:  len(image.PNG),
+			Width:  image.Width,
+			Height: image.Height,
+			Model:  image.Model,
+		})
+		if err != nil {
+			t.Fatalf("SetCurrentSkin: %v", err)
+		}
+		return skin
+	}
+
+	first := setCurrentSkin(0x31)
+	asked := base.request(t, http.MethodPost, "/v1/cosmetics", map[string]any{
+		"nebulaUuids": []string{nebulaUser.NebulaUUID.String()},
+	}, map[string]string{"Content-Type": "application/json"})
+	wantStatus(t, asked, http.StatusOK)
+	before := decodeBody[cosmeticsJSON](t, asked)
+	if len(before.Players) != 1 {
+		t.Fatalf("the batch answered %+v", before.Players)
+	}
+
+	// The same answer again, from a handler with its own window, because one
+	// batch is one request per address per minute.
+	again := newHarnessOver(t, base, nil).request(t, http.MethodPost, "/v1/cosmetics",
+		map[string]any{"nebulaUuids": []string{nebulaUser.NebulaUUID.String()}},
+		map[string]string{"Content-Type": "application/json"})
+	wantStatus(t, again, http.StatusOK)
+	unchanged := decodeBody[cosmeticsJSON](t, again)
+	if len(unchanged.Players) != 1 {
+		t.Fatalf("the batch answered %+v", unchanged.Players)
+	}
+	if unchanged.Players[0].Version != before.Players[0].Version {
+		t.Fatalf("the version changed without a change: %q then %q",
+			before.Players[0].Version, unchanged.Players[0].Version)
+	}
+
+	second := setCurrentSkin(0x32)
+	if second.SHA256 == first.SHA256 {
+		t.Fatal("the second skin is the first one")
+	}
+	changed := newHarnessOver(t, base, nil).request(t, http.MethodPost, "/v1/cosmetics",
+		map[string]any{"nebulaUuids": []string{nebulaUser.NebulaUUID.String()}},
+		map[string]string{"Content-Type": "application/json"})
+	wantStatus(t, changed, http.StatusOK)
+	answer := decodeBody[cosmeticsJSON](t, changed)
+	if len(answer.Players) != 1 {
+		t.Fatalf("the batch answered %+v", answer.Players)
+	}
+	if answer.Players[0].Version == before.Players[0].Version {
+		t.Fatalf("the version is %q after a new skin", answer.Players[0].Version)
+	}
+	if answer.Players[0].Skin == nil || answer.Players[0].Skin.SHA256 !=
+		hex.EncodeToString(second.SHA256[:]) {
+		t.Fatalf("the batch answered the old skin: %+v", answer.Players[0].Skin)
 	}
 }
 

@@ -17,6 +17,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/nebula-client/installer/skins/internal/id"
 	"github.com/nebula-client/installer/skins/internal/store"
@@ -44,7 +45,9 @@ type cosmeticsJSON struct {
 	Players []cosmeticsPlayerJSON `json:"players"`
 }
 
-// handleCosmetics answers POST /v1/cosmetics (§6.4, the game's own batch).
+// handleCosmetics answers POST /v1/cosmetics (§6.4, the game's own batch). It
+// is the batch the contract documents beside the Minecraft one, and it is the
+// one this mod asks for.
 func (s *Server) handleCosmetics(w http.ResponseWriter, r *http.Request) {
 	if !allowed(w, r, http.MethodPost) {
 		return
@@ -102,7 +105,7 @@ func (s *Server) handleCosmetics(w http.ResponseWriter, r *http.Request) {
 			NebulaUUID:  owner,
 			AccountType: accountType,
 			Name:        entry.User.DisplayName,
-			Version:     etagOfTime(entry.Version),
+			Version:     cosmeticsVersion(entry),
 		}
 		// A Microsoft account shows Mojang's cosmetics, never this
 		// service's: the two identities are not mixed in the game.
@@ -115,4 +118,24 @@ func (s *Server) handleCosmetics(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Cache-Control", lookupCache)
 	writeJSON(w, http.StatusOK, cosmeticsJSON{Players: players})
+}
+
+// cosmeticsVersion is what a client compares before it fetches an image again.
+//
+// The row's own timestamp is what a profile answer's ETag carries, and it counts
+// whole seconds: two changes inside one second would be one value, and a client
+// that holds it would keep the skin it already has. So the version names the
+// entries this answer shows as well — a changed current skin and a changed
+// current cape are changed ids, which is what the contract promises ("version
+// changes when the skin or the cape changes"), and a profile that only changed
+// its name is the timestamp alone.
+func cosmeticsVersion(entry store.Cosmetics) string {
+	version := strconv.FormatInt(entry.Version.UTC().UnixNano(), 36)
+	if entry.Skin != nil {
+		version += "." + strconv.FormatInt(entry.Skin.ID, 36)
+	}
+	if entry.Cape != nil {
+		version += "." + strconv.FormatInt(entry.Cape.ID, 36)
+	}
+	return version
 }
