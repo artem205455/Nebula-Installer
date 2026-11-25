@@ -9,9 +9,11 @@ package httpapi
 // question, and an account it cannot name gets no answer.
 //
 // A Microsoft account is a Microsoft account: its cosmetics are Mojang's own, so
-// this answer carries no Nebula skin and no Nebula cape for it. The raw profile
-// of /v1/users/{uuid} still shows what the account itself holds — the game is
-// the place where the two identities must not be mixed.
+// this answer carries no Nebula skin and no Nebula cape for it. The same is true
+// of a type this service does not recognise — an unknown identity gets nothing
+// from the catalog. The raw profile of /v1/users/{uuid} still shows what the
+// account itself holds: the game is the place where the identities must not be
+// mixed.
 
 import (
 	"net/http"

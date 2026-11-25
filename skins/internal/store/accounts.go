@@ -19,17 +19,30 @@ import (
 // cosmetics are the catalog's.
 const AccountNebula = "nebula"
 
-// AccountTypeOf reads the column as one of the two identities.
+// AccountUnknown is a value this service does not recognise.
 //
-// A Microsoft account is the one whose cosmetics are Mojang's own, and a Nebula
-// account is the one whose cosmetics this service owns, so an unknown value is
-// read as a Nebula account — never as a Microsoft one. A Microsoft account
-// therefore has to say so; it is never assumed.
+// It is a refusal and not an identity: an account typed like this gets no
+// catalog cosmetics and no administrative right, and the answer carries the row
+// as it is rather than guessing what it means. An unknown value must never
+// become a Nebula account by accident, because that is the identity that
+// carries this service's cosmetics.
+const AccountUnknown = "unknown"
+
+// AccountTypeOf reads the column as one of the identities.
+//
+// Only a confirmed 'microsoft' is a Microsoft account, and only 'nebula' (or
+// the earlier release's 'guest', which meant an account without Minecraft) is a
+// Nebula account. Everything else — an empty value, a value a future migration
+// adds, a broken row — is AccountUnknown.
 func AccountTypeOf(column string) string {
-	if strings.EqualFold(strings.TrimSpace(column), AccountMicrosoft) {
+	switch strings.ToLower(strings.TrimSpace(column)) {
+	case AccountMicrosoft:
 		return AccountMicrosoft
+	case AccountNebula, AccountGuest:
+		return AccountNebula
+	default:
+		return AccountUnknown
 	}
-	return AccountNebula
 }
 
 // CreateNebulaAccount records one Nebula Account the panel proved, and answers

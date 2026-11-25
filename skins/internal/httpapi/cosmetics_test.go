@@ -112,24 +112,57 @@ func TestTheGameAsksForCosmeticsInOneBatch(t *testing.T) {
 	}
 }
 
-// TestTheBatchIsBoundedAndRefusesWhatItCannotRead is the contract of the batch
-// itself: no UUIDs, too many, and a value that is not a UUID.
-func TestTheBatchIsBoundedAndRefusesWhatItCannotRead(t *testing.T) {
-	base := newHarness(t)
-
-	empty := base.request(t, http.MethodPost, "/v1/cosmetics",
+// TestTheBatchRefusesWhatItCannotRead is the contract of the batch itself: no
+// UUIDs, too many, and a value that is not a UUID. Each case has its own
+// handler, because a batch spends the address's whole minute.
+func TestTheBatchRefusesWhatItCannotRead(t *testing.T) {
+	empty := newHarness(t)
+	refused := empty.request(t, http.MethodPost, "/v1/cosmetics",
 		map[string]any{"nebulaUuids": []string{}}, map[string]string{"Content-Type": "application/json"})
-	wantStatus(t, empty, http.StatusBadRequest)
+	wantStatus(t, refused, http.StatusBadRequest)
 
-	tooMany := make([]string, 0, 65)
+	tooMany := newHarness(t)
+	over := make([]string, 0, 65)
 	for i := 0; i < 65; i++ {
-		tooMany = append(tooMany, randomUUID(t).String())
+		over = append(over, randomUUID(t).String())
 	}
-	over := base.request(t, http.MethodPost, "/v1/cosmetics",
-		map[string]any{"nebulaUuids": tooMany}, map[string]string{"Content-Type": "application/json"})
-	wantStatus(t, over, http.StatusBadRequest)
+	crowded := tooMany.request(t, http.MethodPost, "/v1/cosmetics",
+		map[string]any{"nebulaUuids": over}, map[string]string{"Content-Type": "application/json"})
+	wantStatus(t, crowded, http.StatusBadRequest)
 
-	notAUUID := base.request(t, http.MethodPost, "/v1/cosmetics",
+	notAUUID := newHarness(t)
+	invalid := notAUUID.request(t, http.MethodPost, "/v1/cosmetics",
 		map[string]any{"nebulaUuids": []string{"not-a-uuid"}}, map[string]string{"Content-Type": "application/json"})
-	wantStatus(t, notAUUID, http.StatusBadRequest)
+	wantStatus(t, invalid, http.StatusBadRequest)
+}
+
+// TestTheBatchSpendsOneMinutePerAddress is the abuse guard: a second batch in
+// the same minute is a 429, and the answer says how long to wait.
+func TestTheBatchSpendsOneMinutePerAddress(t *testing.T) {
+	base := newHarness(t)
+	body := map[string]any{"nebulaUuids": []string{randomUUID(t).String()}}
+
+	first := base.request(t, http.MethodPost, "/v1/cosmetics", body,
+		map[string]string{"Content-Type": "application/json"})
+	wantStatus(t, first, http.StatusOK)
+
+	second := base.request(t, http.MethodPost, "/v1/cosmetics", body,
+		map[string]string{"Content-Type": "application/json"})
+	wantStatus(t, second, http.StatusTooManyRequests)
+}
+
+// TestTheBatchKeepsADuplicateUuidOnce is what a tab list with the same player
+// twice must not turn into: one entry, and no second image.
+func TestTheBatchKeepsADuplicateUuidOnce(t *testing.T) {
+	base := newHarness(t)
+	uuid := randomUUID(t).String()
+	answer := base.request(t, http.MethodPost, "/v1/cosmetics",
+		map[string]any{"nebulaUuids": []string{uuid, uuid, uuid}},
+		map[string]string{"Content-Type": "application/json"})
+	wantStatus(t, answer, http.StatusOK)
+	if players := decodeBody[cosmeticsJSON](t, answer).Players; len(players) != 0 {
+		// The UUID is not linked, so nothing is answered — and certainly not
+		// three times. A linked duplicate is covered by the batch test above.
+		t.Fatalf("an unlinked UUID was answered: %+v", players)
+	}
 }

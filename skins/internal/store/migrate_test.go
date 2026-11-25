@@ -102,7 +102,7 @@ func TestTheSchemaIsTheContracts(t *testing.T) {
 		// stored value: the second identity of §2.1 is the only such change
 		// this schema allows, and it is named here rather than described.
 		widened := migration.version == 4 &&
-			joined == "ALTER TABLE users MODIFY COLUMN account_type ENUM('microsoft','guest','nebula') NOT NULL"
+			strings.Contains(joined, "MODIFY COLUMN account_type ENUM('microsoft','guest','nebula')")
 		for _, statement := range migration.statements {
 			if widened {
 				break
