@@ -33,6 +33,22 @@ func capePNG(t *testing.T) []byte {
 	return buffer.Bytes()
 }
 
+// skinSizedPNG is one 64×64 skin: a skin is a valid PNG, and it is not a cape.
+func skinSizedPNG(t *testing.T) []byte {
+	t.Helper()
+	pixels := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	for y := 0; y < 64; y++ {
+		for x := 0; x < 64; x++ {
+			pixels.SetNRGBA(x, y, color.NRGBA{R: 0x10, G: 0x17, B: 0x22, A: 0xff})
+		}
+	}
+	var buffer bytes.Buffer
+	if err := png.Encode(&buffer, pixels); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+	return buffer.Bytes()
+}
+
 // linkOne links one Minecraft account through the site mock, and answers the
 // access token of that account and its Nebula UUID.
 func linkOne(t *testing.T, h *harness, minecraft id.UUID, name string) (string, string) {
@@ -255,7 +271,7 @@ func TestACapeMustBeA64x32PNG(t *testing.T) {
 
 	skinSized := admin.request(t, http.MethodPost,
 		"/v1/admin/capes?slug=wrong-size&name=Wrong&kind=nebula",
-		skin(t), map[string]string{
+		skinSizedPNG(t), map[string]string{
 			"Content-Type":  "image/png",
 			"Authorization": "Bearer " + firstToken,
 		})
