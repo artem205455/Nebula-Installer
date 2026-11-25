@@ -208,11 +208,12 @@ func TestTheAddressesAreTheOnesTheProductAlreadyHas(t *testing.T) {
 	}
 
 	// A base a route cannot be appended to is refused at startup, because
-	// /link, /v1/me and /v1/users/{uuid}/skin.png are built from it.
+	// /link, /v1/me and /v1/users/{uuid}/skin.png are built from it. A
+	// trailing slash is not one of these: it is removed when the value is
+	// read, so the base it becomes is the same one.
 	for _, bad := range []string{
 		"https://installer.nebula.xyz.ci:39079/api//skins",
 		"https://installer.nebula.xyz.ci:39079/api/../skins",
-		"https://installer.nebula.xyz.ci:39079/api/skins/",
 	} {
 		setEnv(t, map[string]string{EnvDSN: goodDSN, EnvPublicBaseURL: bad})
 		if _, err := FromEnv("test"); err == nil {
