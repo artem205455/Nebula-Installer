@@ -246,7 +246,8 @@ func validBasePath(path string) bool {
 	return !strings.Contains(path, "//") && !strings.Contains(path, "..")
 }
 
-// isLoopback reports whether a listen host never leaves the machine.func isLoopback(host string) bool {
+// isLoopback reports whether a listen host never leaves the machine.
+func isLoopback(host string) bool {
 	host = strings.TrimSpace(strings.Trim(host, "[]"))
 	if host == "" || strings.EqualFold(host, "localhost") {
 		return true

@@ -73,9 +73,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api", s.handleIndex)
 	// The Skins API is a path on this address, not a host or a port of its
 	// own: every method under it belongs to the service and is passed on with
-	// the prefix removed.
-	mux.HandleFunc(SkinsPrefix, s.handleSkinsPrefix)
-	mux.Handle(SkinsPrefix+"/", s.skinsHandler())
+	// the prefix removed. Each method is registered on its own, because a path
+	// pattern without a method would make the site's own `GET /` ambiguous
+	// with it — net/http refuses two patterns where neither is more specific
+	// in both the method and the path.
+	skins := s.skinsHandler()
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		mux.Handle(method+" "+SkinsPrefix+"/", skins)
+	}
+	mux.HandleFunc("GET "+SkinsPrefix, s.handleSkinsPrefix)
 	mux.HandleFunc("GET /installer/stable/installer-info.json", s.handleInstallerInfo)
 	mux.HandleFunc("GET /{component}/stable/{asset}", s.handleAsset)
 	mux.HandleFunc("GET /", s.handleSite)
