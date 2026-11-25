@@ -259,7 +259,6 @@ func TestResetWithoutASkinIsNoFailure(t *testing.T) {
 	wantStatus(t, uploaded, http.StatusOK)
 }
 
-
 // TestATokenChangesOnlyItsOwnCosmetics is the IDOR half of every write: a
 // write acts on the user of the bearer token and on nobody else, so one
 // account's token cannot change or clear another account's skin or cape. The

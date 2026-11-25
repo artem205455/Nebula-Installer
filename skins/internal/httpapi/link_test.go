@@ -538,7 +538,6 @@ func TestTheLinkCodeIsFoundByItsCode(t *testing.T) {
 	}
 }
 
-
 // TestTwoConfirmsOfOneCodeMakeOneUser is the race at the HTTP surface: two
 // confirmations of one attempt arrive at once, exactly one answers, and the
 // database holds one user — the attempt is one use of one state, whatever the
