@@ -80,8 +80,10 @@ func TestTheSchemaIsTheContracts(t *testing.T) {
 		}
 	}
 
-	// Every later migration is additive, and only the link code of §6.2 is
-	// added: a table of §3 is never created twice and never destroyed.
+	// Every later migration is additive: it adds a column to a table of §3 or
+	// creates a new table of the contract's own work, and it never edits what
+	// §3 defines — no applied migration is edited, and no later one drops or
+	// retypes a table or a column.
 	for _, migration := range migrations[1:] {
 		joined := strings.Join(migration.statements, "\n")
 		for _, forbidden := range []string{"DROP TABLE", "DROP COLUMN", "TRUNCATE", "RENAME TABLE", "MODIFY COLUMN", "CHANGE COLUMN"} {
@@ -89,18 +91,41 @@ func TestTheSchemaIsTheContracts(t *testing.T) {
 				t.Fatalf("migration %s is not additive (%s)", migration.name, forbidden)
 			}
 		}
+		// No image bytes, in any migration: the contract stores a digest and
+		// a file, and a cape is a file too.
+		for _, bytesType := range []string{"BLOB", "LONGBLOB", "MEDIUMBLOB", "TINYBLOB"} {
+			if strings.Contains(joined, bytesType) {
+				t.Fatalf("migration %s stores an image in the database (%s)", migration.name, bytesType)
+			}
+		}
 		for _, statement := range migration.statements {
-			if !strings.HasPrefix(statement, "ALTER TABLE ") {
-				t.Fatalf("migration %s has a statement that is not an ALTER TABLE: %q",
+			if !strings.HasPrefix(statement, "ALTER TABLE ") &&
+				!strings.HasPrefix(statement, "CREATE TABLE IF NOT EXISTS ") {
+				t.Fatalf("migration %s has a statement that is neither an ALTER TABLE nor a new table: %q",
 					migration.name, statement)
 			}
 		}
-		if migration.version == 2 {
+		switch migration.version {
+		case 2:
 			if !strings.Contains(joined, "ADD COLUMN code_hash BINARY(32)") {
 				t.Fatalf("migration 2 does not add the link code hash: %q", joined)
 			}
 			if !strings.Contains(joined, "UNIQUE KEY uq_link_codes_code") {
 				t.Fatalf("migration 2 does not make the code unique: %q", joined)
+			}
+		case 3:
+			// The cape catalog of §4: one table, one pointer on users, and
+			// no bytes — the file is named by its digest as a skin is.
+			if !strings.Contains(joined, "CREATE TABLE IF NOT EXISTS capes") {
+				t.Fatalf("migration 3 does not create the cape catalog: %q", joined)
+			}
+			if !strings.Contains(joined, "ADD COLUMN cape_id") {
+				t.Fatalf("migration 3 does not add the chosen cape: %q", joined)
+			}
+			for _, column := range []string{"slug", "name", "kind", "sha256", "available"} {
+				if !strings.Contains(joined, column) {
+					t.Fatalf("the cape catalog has no %q column: %q", column, joined)
+				}
 			}
 		}
 	}

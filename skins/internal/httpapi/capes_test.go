@@ -49,6 +49,17 @@ func skinSizedPNG(t *testing.T) []byte {
 	return buffer.Bytes()
 }
 
+// containsSlug reports whether the catalog holds one slug. The tests share one
+// database, so a list is asked about its own entry and never about its length.
+func containsSlug(capes []capeJSON, slug string) bool {
+	for _, cape := range capes {
+		if cape.Slug == slug {
+			return true
+		}
+	}
+	return false
+}
+
 // linkOne links one Minecraft account through the site mock, and answers the
 // access token of that account and its Nebula UUID.
 func linkOne(t *testing.T, h *harness, minecraft id.UUID, name string) (string, string) {
@@ -111,8 +122,8 @@ func TestTheOwnerPublishesTheCatalog(t *testing.T) {
 	listed := base.get(t, "/v1/capes", bearer(memberToken))
 	wantStatus(t, listed, http.StatusOK)
 	catalog := decodeBody[capesJSON](t, listed)
-	if len(catalog.Capes) != 1 || catalog.Capes[0].Slug != "nebula-blue" {
-		t.Fatalf("the member's catalog is %+v", catalog.Capes)
+	if !containsSlug(catalog.Capes, "nebula-blue") {
+		t.Fatalf("the member's catalog does not list the entry: %+v", catalog.Capes)
 	}
 	served := base.get(t, imagePath, nil)
 	wantStatus(t, served, http.StatusOK)
@@ -243,8 +254,8 @@ func TestAnUnavailableCapeIsNotShown(t *testing.T) {
 
 	list := base.get(t, "/v1/capes", bearer(memberToken))
 	wantStatus(t, list, http.StatusOK)
-	if catalog := decodeBody[capesJSON](t, list); len(catalog.Capes) != 0 {
-		t.Fatalf("the catalog still lists %+v", catalog.Capes)
+	if catalog := decodeBody[capesJSON](t, list); containsSlug(catalog.Capes, "nebula-gold") {
+		t.Fatalf("the catalog still lists the entry: %+v", catalog.Capes)
 	}
 
 	refused := base.request(t, http.MethodPost, "/v1/me/cape",
@@ -296,7 +307,10 @@ func TestACapeMustBeA64x32PNG(t *testing.T) {
 	// Nothing reached the catalog.
 	list := admin.get(t, "/v1/admin/capes", map[string]string{"Authorization": "Bearer " + firstToken})
 	wantStatus(t, list, http.StatusOK)
-	if catalog := decodeBody[capesJSON](t, list); len(catalog.Capes) != 0 {
-		t.Fatalf("a refused cape reached the catalog: %+v", catalog.Capes)
+	catalog := decodeBody[capesJSON](t, list)
+	for _, slug := range []string{"wrong-size", "not-png", "bad-kind"} {
+		if containsSlug(catalog.Capes, slug) {
+			t.Fatalf("a refused cape reached the catalog: %+v", catalog.Capes)
+		}
 	}
 }
