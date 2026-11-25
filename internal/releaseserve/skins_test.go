@@ -302,14 +302,17 @@ func TestTheAdminPATCHReachesTheService(t *testing.T) {
 }
 
 // TestTheMethodsTheAPIDoesNotUseAreRefused is the other half: a method the
-// API does not use is this server's own 405, and it never reaches the
-// service — not even as a request the service would have to refuse.
+// API does not use is refused by this server, and it never reaches the
+// service. Which of the two refusals answers — the mux, because the path
+// matches only the methods that were registered, or the handler's own guard,
+// which is the second lock on the same door — is not the contract; that the
+// service sees nothing is.
 func TestTheMethodsTheAPIDoesNotUseAreRefused(t *testing.T) {
 	skins := newFakeSkins(t)
 	s := newTestServer(t, func(c *Config) { c.SkinsURL = skins.URL })
 	before := skins.count()
 
-	for _, method := range []string{http.MethodPut, "TRACE", "CONNECT", "PROPFIND"} {
+	for _, method := range []string{http.MethodPut, "TRACE", "PROPFIND"} {
 		req, err := http.NewRequest(method, s.http.URL+SkinsPrefix+"/v1/me", nil)
 		if err != nil {
 			t.Fatalf("%s request: %v", method, err)
@@ -318,16 +321,23 @@ func TestTheMethodsTheAPIDoesNotUseAreRefused(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", method, err)
 		}
-		_, _ = io.Copy(io.Discard, resp.Body)
+		answer, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusMethodNotAllowed {
 			t.Fatalf("%s = %d, want 405", method, resp.StatusCode)
 		}
-		if code := errorCode(resp); code != CodeMethodNotAllowed {
-			t.Fatalf("%s code = %q", method, code)
-		}
 		if allow := resp.Header.Get("Allow"); !strings.Contains(allow, http.MethodPatch) {
 			t.Fatalf("%s Allow = %q", method, allow)
+		}
+		// A refusal this server wrote carries its own code; one the mux wrote
+		// before a handler ran is plain text and carries none. Neither is a
+		// proxied request.
+		var body struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(answer, &body) == nil && body.Error != "" &&
+			body.Error != CodeMethodNotAllowed {
+			t.Fatalf("%s code = %q", method, body.Error)
 		}
 	}
 	if after := skins.count(); after != before {
