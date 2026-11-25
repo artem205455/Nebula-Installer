@@ -167,6 +167,7 @@ func newHarnessWith(t *testing.T, site siteauth.Provider, trusted []netip.Prefix
 		Logger:         logx.NewWith(logs, false),
 		PublicBaseURL:  "https://skins.example.test",
 		SiteURL:        "https://nebula.example.test",
+		Owners:         harnessOwners,
 		Now:            clock.Now,
 		Limiter:        ratelimit.New(clock.Now),
 		TrustedProxies: trusted,
@@ -177,6 +178,43 @@ func newHarnessWith(t *testing.T, site siteauth.Provider, trusted []netip.Prefix
 		files:    files,
 		clock:    clock,
 		logs:     logs,
+	}
+}
+
+// harnessOwners is the cape catalog's owner list a test chooses. It is empty
+// for every other test, so an instance that names no owner refuses every
+// administrative call, which is the deployment this service starts with.
+var harnessOwners []string
+
+// newHarnessOver builds a second handler over the same database and files.
+//
+// It is how a test proves the two sides of the catalog: the first handler links
+// accounts, and this one names the owner those accounts produced, so the owner
+// list is decided exactly as a deployment decides it — from a value the server
+// holds, never from anything a client sends.
+func newHarnessOver(t *testing.T, base *harness, owners []string) *harness {
+	t.Helper()
+	logs := &bytes.Buffer{}
+	handler := New(Config{
+		Checks:         health.Checker{Version: "test"},
+		Store:          base.database,
+		Files:          base.files,
+		Site:           base.site,
+		Logger:         logx.NewWith(logs, false),
+		PublicBaseURL:  "https://skins.example.test",
+		SiteURL:        "https://nebula.example.test",
+		Now:            base.clock.Now,
+		Limiter:        ratelimit.New(base.clock.Now),
+		TrustedProxies: nil,
+		Owners:         owners,
+	})
+	return &harness{
+		handler:  handler,
+		database: base.database,
+		files:    base.files,
+		clock:    base.clock,
+		logs:     logs,
+		site:     base.site,
 	}
 }
 

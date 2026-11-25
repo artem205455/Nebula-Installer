@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,7 @@ const (
 	EnvAllowPlainHTTP   = "SKINS_ALLOW_PLAIN_HTTP"
 	EnvMigrate          = "SKINS_MIGRATE"
 	EnvTrustedProxies   = "SKINS_TRUSTED_PROXIES"
+	EnvOwnerUUID        = "SKINS_OWNER_NEBULA_UUID"
 )
 
 // Defaults, which are the production values of docs/CONTRACT-SKINS.md §5.
@@ -91,6 +93,10 @@ type Config struct {
 	// counted by that address, so a forged header cannot choose the window
 	// it is rate limited in.
 	TrustedProxies []netip.Prefix
+	// Owners are the Nebula UUIDs of the cape catalog's owners. It is the only
+	// source of the administrative role: no client sends one, and an instance
+	// that names none accepts no administrative call at all.
+	Owners []string
 	// Migrate applies the schema migrations at startup.
 	Migrate bool
 	// ShutdownTimeout bounds a graceful stop.
@@ -109,6 +115,10 @@ func FromEnv(version string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	owners, err := ownersEnv(EnvOwnerUUID)
+	if err != nil {
+		return Config{}, err
+	}
 	c := Config{
 		Listen:            stringEnv(EnvListen, DefaultListen),
 		PublicBaseURL:     strings.TrimRight(stringEnv(EnvPublicBaseURL, DefaultPublicBaseURL), "/"),
@@ -119,6 +129,7 @@ func FromEnv(version string) (Config, error) {
 		AllowNonLoopback:  boolEnv(EnvAllowNonLoopback, false),
 		AllowPlainHTTP:    boolEnv(EnvAllowPlainHTTP, false),
 		TrustedProxies:    trusted,
+		Owners:            owners,
 		Migrate:           boolEnv(EnvMigrate, true),
 		ShutdownTimeout:   durationEnv(EnvShutdownTimeout, DefaultShutdownTimeout),
 		DBMaxOpen:         intEnv(EnvDBMaxOpen, DefaultDBMaxOpen),
@@ -207,6 +218,7 @@ func (c Config) Describe() string {
 		"publicBaseURL=" + c.PublicBaseURL,
 		"siteURL=" + c.SiteURL,
 		"trustedProxies=" + describePrefixes(c.TrustedProxies),
+		"owners=" + strconv.Itoa(len(c.Owners)),
 		"storageDir=" + c.StorageDir,
 		"dsn=" + c.RedactedDSN(),
 		"migrate=" + strconv.FormatBool(c.Migrate),
@@ -235,6 +247,34 @@ func (c Config) RedactedDSN() string {
 		credentials = credentials[:colon] + ":***"
 	}
 	return credentials + dsn[at:]
+}
+
+// uuidPattern is the 8-4-4-4-12 form a Nebula UUID is written in.
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// ownersEnv reads the Nebula UUIDs of the cape catalog's owners.
+//
+// It is the only place the administrative role is decided: no client sends one,
+// no request carries one, and an instance with an empty value accepts no
+// administrative call. A value that is not a UUID is refused at startup, so a
+// typo does not silently leave the catalog unmanageable.
+func ownersEnv(name string) ([]string, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return nil, nil
+	}
+	owners := make([]string, 0, 2)
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.ToLower(strings.TrimSpace(entry))
+		if entry == "" {
+			continue
+		}
+		if !uuidPattern.MatchString(entry) {
+			return nil, fmt.Errorf("%s holds %q, which is not a UUID", name, entry)
+		}
+		owners = append(owners, entry)
+	}
+	return owners, nil
 }
 
 // validBasePath reports whether a base URL's path is one a route can be

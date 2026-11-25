@@ -45,6 +45,14 @@ skins/
 | `POST /v1/me/skin?model=` | `httpapi/skins.go`, `skinfile`, `storage` | one canonical PNG, one digest, one current skin |
 | `DELETE /v1/me/skin` | `httpapi/skins.go`, `store` | the pointer cleared, every file kept |
 | `GET /v1/me/skins` | `httpapi/account.go`, `store` | the caller's last 20 skins, newest first, the current one marked (additive to §6) |
+| `GET /v1/capes` | `httpapi/capes.go`, `store` | the catalog a member may choose from: the available entries only |
+| `GET /v1/capes/{id}/image.png` | `httpapi/capes.go`, `storage` | the file with `ETag` = its digest, `304`, `max-age=60` |
+| `POST /v1/me/cape` | `httpapi/capes.go`, `store` | the chosen entry; an entry the owner took out answers `400 cape_not_available` |
+| `DELETE /v1/me/cape` | `httpapi/capes.go`, `store` | the choice cleared, every entry kept |
+| `GET /v1/admin/capes` | `httpapi/capes.go`, `store` | every entry, available or not — the owner only |
+| `POST /v1/admin/capes?slug=&name=&kind=` | `httpapi/capes.go`, `skinfile`, `storage` | one 64×32 PNG published in the catalog — the owner only |
+| `PATCH /v1/admin/capes/{id}` | `httpapi/capes.go`, `store` | name, kind and availability — the owner only |
+| `DELETE /v1/admin/capes/{id}` | `httpapi/capes.go`, `store` | the entry removed and cleared from every user — the owner only |
 | `GET /v1/users/{uuid}` | `httpapi/public.go` | the profile, `ETag` from `updatedAt`, `max-age=60` |
 | `GET /v1/users/{uuid}/skin.png` | `httpapi/public.go`, `storage` | the file with `ETag` `<sha256>`, `immutable`, `304` |
 | `GET /v1/lookup/minecraft/{uuid}` | `httpapi/public.go`, `store` | `nebulaUuid` and the skin, or `404 not_linked` |

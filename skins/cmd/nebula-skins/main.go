@@ -131,6 +131,7 @@ func main() {
 			PublicBaseURL:  cfg.PublicBaseURL,
 			SiteURL:        cfg.SiteURL,
 			TrustedProxies: cfg.TrustedProxies,
+			Owners:         cfg.Owners,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

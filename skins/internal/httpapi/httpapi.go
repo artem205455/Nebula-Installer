@@ -55,6 +55,10 @@ type Config struct {
 	// TrustedProxies are the proxies whose forwarded address is believed
 	// (§5). A request from any other address is counted by its own.
 	TrustedProxies []netip.Prefix
+	// Owners are the Nebula UUIDs of the catalog's owners: the only source
+	// of the administrative role, decided here and never read from a client.
+	// An empty list accepts no administrative call.
+	Owners []string
 }
 
 // Server is the state one handler holds.
@@ -69,6 +73,7 @@ type Server struct {
 	now           func() time.Time
 	limits        *ratelimit.Limiter
 	ips           *ipResolver
+	owners        []string
 }
 
 // New builds the service's handler: every route of §6, the contract's JSON
@@ -85,6 +90,7 @@ func New(cfg Config) http.Handler {
 		now:           cfg.Now,
 		limits:        cfg.Limiter,
 		ips:           newIPResolver(cfg.TrustedProxies),
+		owners:        normalizeOwners(cfg.Owners),
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()
@@ -123,6 +129,11 @@ func New(cfg Config) http.Handler {
 	route("/v1/me", "GET /v1/me", s.handleMe)
 	route("/v1/me/skin", "POST, DELETE /v1/me/skin", s.handleSkin)
 	route("/v1/me/skins", "GET /v1/me/skins", s.handleMySkins)
+	route("/v1/me/cape", "POST, DELETE /v1/me/cape", s.handleCapeChoice)
+	route("/v1/capes", "GET /v1/capes", s.handleCapes)
+	route("/v1/capes/{id}/image.png", "GET /v1/capes/{id}/image.png", s.handleCapeImage)
+	route("/v1/admin/capes", "GET, POST /v1/admin/capes", s.handleAdminCapes)
+	route("/v1/admin/capes/{id}", "PATCH, DELETE /v1/admin/capes/{id}", s.handleAdminCape)
 	route("/v1/tokens/refresh", "POST /v1/tokens/refresh", s.handleRefresh)
 	route("/v1/logout", "POST /v1/logout", s.handleLogout)
 	route("/v1/users/{uuid}", "GET /v1/users/{uuid}", s.handleProfile)

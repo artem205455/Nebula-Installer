@@ -34,6 +34,10 @@ type profileJSON struct {
 	Name        string    `json:"name"`
 	AccountType string    `json:"accountType"`
 	Skin        *skinJSON `json:"skin"`
+	// Cape is the catalog entry this user shows, or null. It is an entry of
+	// the owner's catalog and never a file the user uploaded: a cape is not a
+	// member's own picture (§4).
+	Cape *capeJSON `json:"cape"`
 }
 
 // lookupOneJSON is the body of GET /v1/lookup/minecraft/{uuid}.
@@ -56,12 +60,23 @@ type tokensJSON struct {
 	ExpiresIn int    `json:"expiresIn"`
 }
 
-// profile reads a user and the skin that user shows.
+// profile reads a user and the cosmetics that user shows.
 func (s *Server) profile(ctx context.Context, user store.User) profileJSON {
 	profile := profileJSON{
 		UUID:        user.NebulaUUID.String(),
 		Name:        user.DisplayName,
 		AccountType: user.AccountType,
+	}
+	// A cape is an entry of the owner's catalog, and it is shown only while
+	// the owner keeps it available: an entry that was taken out is not a cape
+	// this user shows.
+	if cape, err := s.db.CurrentCape(ctx, user.ID); err == nil {
+		rendered := s.renderCape(cape)
+		profile.Cape = &rendered
+	} else if !errors.Is(err, store.ErrNotFound) {
+		// A public profile is not failed by its cape: the answer says there
+		// is none, and the log says why.
+		s.logger.Error("reading the current cape", "user", user.ID, "error", err)
 	}
 	skin, err := s.db.CurrentSkin(ctx, user.ID)
 	if err != nil {
