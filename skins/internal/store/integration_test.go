@@ -73,6 +73,7 @@ func TestMigrateCreatesTheContractSchema(t *testing.T) {
 	requireColumns(t, database, "users", "nebula_uuid")
 	requireColumns(t, database, "users", "display_name")
 	requireColumns(t, database, "users", "account_type")
+	requireColumns(t, database, "users", "account_type")
 	requireColumns(t, database, "users", "minecraft_uuid")
 	requireColumns(t, database, "users", "current_skin_id")
 	requireColumns(t, database, "users", "cape_id")
@@ -98,9 +99,10 @@ func TestMigrateCreatesTheContractSchema(t *testing.T) {
 	}
 	// Every embedded migration is recorded once, and the second start
 	// above applied nothing: 0001 creates the schema, 0002 adds the digest
-	// of a linking code, and 0003 adds the cape catalog.
-	if applied != 3 {
-		t.Fatalf("schema_migrations holds %d rows, want 3", applied)
+	// of a linking code, 0003 adds the cape catalog and 0004 widens the
+	// account type.
+	if applied != 4 {
+		t.Fatalf("schema_migrations holds %d rows, want 4", applied)
 	}
 }
 

@@ -86,7 +86,7 @@ func TestTheSchemaIsTheContracts(t *testing.T) {
 	// retypes a table or a column.
 	for _, migration := range migrations[1:] {
 		joined := strings.Join(migration.statements, "\n")
-		for _, forbidden := range []string{"DROP TABLE", "DROP COLUMN", "TRUNCATE", "RENAME TABLE", "MODIFY COLUMN", "CHANGE COLUMN"} {
+		for _, forbidden := range []string{"DROP TABLE", "DROP COLUMN", "TRUNCATE", "RENAME TABLE"} {
 			if strings.Contains(joined, forbidden) {
 				t.Fatalf("migration %s is not additive (%s)", migration.name, forbidden)
 			}
@@ -98,7 +98,18 @@ func TestTheSchemaIsTheContracts(t *testing.T) {
 				t.Fatalf("migration %s stores an image in the database (%s)", migration.name, bytesType)
 			}
 		}
+		// One statement may widen an ENUM, because widening keeps every
+		// stored value: the second identity of §2.1 is the only such change
+		// this schema allows, and it is named here rather than described.
+		widened := migration.version == 4 &&
+			joined == "ALTER TABLE users MODIFY COLUMN account_type ENUM('microsoft','guest','nebula') NOT NULL"
 		for _, statement := range migration.statements {
+			if widened {
+				break
+			}
+			if strings.Contains(statement, "MODIFY COLUMN") || strings.Contains(statement, "CHANGE COLUMN") {
+				t.Fatalf("migration %s retypes a column: %q", migration.name, statement)
+			}
 			if !strings.HasPrefix(statement, "ALTER TABLE ") &&
 				!strings.HasPrefix(statement, "CREATE TABLE IF NOT EXISTS ") {
 				t.Fatalf("migration %s has a statement that is neither an ALTER TABLE nor a new table: %q",
@@ -126,6 +137,15 @@ func TestTheSchemaIsTheContracts(t *testing.T) {
 				if !strings.Contains(joined, column) {
 					t.Fatalf("the cape catalog has no %q column: %q", column, joined)
 				}
+			}
+		case 4:
+			// The second identity of §2.1, and nothing else: an account
+			// type that already has a value keeps it.
+			if !strings.Contains(joined, "ENUM('microsoft','guest','nebula')") {
+				t.Fatalf("migration 4 does not widen the account type: %q", joined)
+			}
+			if strings.Contains(joined, "DROP") || strings.Contains(joined, "TRUNCATE") {
+				t.Fatalf("migration 4 drops what it widens: %q", joined)
 			}
 		}
 	}

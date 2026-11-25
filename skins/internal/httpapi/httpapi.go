@@ -134,6 +134,7 @@ func New(cfg Config) http.Handler {
 	route("/v1/capes/{id}/image.png", "GET /v1/capes/{id}/image.png", s.handleCapeImage)
 	route("/v1/admin/capes", "GET, POST /v1/admin/capes", s.handleAdminCapes)
 	route("/v1/admin/capes/{id}", "PATCH, DELETE /v1/admin/capes/{id}", s.handleAdminCape)
+	route("/v1/cosmetics", "POST /v1/cosmetics", s.handleCosmetics)
 	route("/v1/tokens/refresh", "POST /v1/tokens/refresh", s.handleRefresh)
 	route("/v1/logout", "POST /v1/logout", s.handleLogout)
 	route("/v1/users/{uuid}", "GET /v1/users/{uuid}", s.handleProfile)

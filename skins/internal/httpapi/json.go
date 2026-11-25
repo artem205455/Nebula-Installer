@@ -65,7 +65,7 @@ func (s *Server) profile(ctx context.Context, user store.User) profileJSON {
 	profile := profileJSON{
 		UUID:        user.NebulaUUID.String(),
 		Name:        user.DisplayName,
-		AccountType: user.AccountType,
+		AccountType: store.AccountTypeOf(user.AccountType),
 	}
 	// A cape is an entry of the owner's catalog, and it is shown only while
 	// the owner keeps it available: an entry that was taken out is not a cape
