@@ -23,7 +23,12 @@ jobs:
     name: test
     runs-on: ubuntu-latest
     steps:
+      # The token this checkout keeps is not needed by any step here: the job
+      # reads the repository and pushes nothing, so it is not left in the
+      # working tree's git configuration for a later step to use.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:
@@ -165,7 +170,12 @@ jobs:
       SKINS_TEST_DSN: "nebula:nebula@tcp(127.0.0.1:3306)/nebula_skins_test?parseTime=true&loc=UTC"
       SKINS_REQUIRE_DB: "1"
     steps:
+      # The token this checkout keeps is not needed by any step here: the job
+      # reads the repository and pushes nothing, so it is not left in the
+      # working tree's git configuration for a later step to use.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:
@@ -236,7 +246,12 @@ jobs:
     name: build
     runs-on: windows-latest
     steps:
+      # The token this checkout keeps is not needed by any step here: the job
+      # reads the repository and pushes nothing, so it is not left in the
+      # working tree's git configuration for a later step to use.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:

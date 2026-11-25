@@ -23,6 +23,11 @@ jobs:
   release:
     name: Build and publish the installer
     runs-on: windows-latest
+    # Publishing is a reviewable act: this environment is where the repository
+    # settings put a required reviewer, so a pushed tag waits for an approval
+    # instead of publishing on its own. It also holds the release secrets, so
+    # no other job can read them.
+    environment: release
     steps:
       - uses: actions/checkout@v4
 
