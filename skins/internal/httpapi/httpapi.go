@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nebula-client/installer/skins/internal/health"
+	skinsconfig "github.com/nebula-client/installer/skins/internal/config"
 	"github.com/nebula-client/installer/skins/internal/ratelimit"
 	"github.com/nebula-client/installer/skins/internal/siteauth"
 	"github.com/nebula-client/installer/skins/internal/storage"
@@ -43,6 +44,10 @@ type Config struct {
 	// PublicBaseURL is the address clients and the site use, without a
 	// trailing slash.
 	PublicBaseURL string
+	// SiteURL is the website's own address, without a trailing slash. A
+	// player confirms a linking code there, so the URL a linking attempt
+	// answers with is built from it: the API's own address is not a page.
+	SiteURL string
 	// Now is the clock, which a test replaces.
 	Now func() time.Time
 	// Limiter is the limiter, which a test replaces with its own clock.
@@ -60,6 +65,7 @@ type Server struct {
 	site          siteauth.Provider
 	logger        *slog.Logger
 	publicBaseURL string
+	siteURL       string
 	now           func() time.Time
 	limits        *ratelimit.Limiter
 	ips           *ipResolver
@@ -75,6 +81,7 @@ func New(cfg Config) http.Handler {
 		site:          cfg.Site,
 		logger:        cfg.Logger,
 		publicBaseURL: strings.TrimRight(strings.TrimSpace(cfg.PublicBaseURL), "/"),
+		siteURL:       strings.TrimRight(strings.TrimSpace(cfg.SiteURL), "/"),
 		now:           cfg.Now,
 		limits:        cfg.Limiter,
 		ips:           newIPResolver(cfg.TrustedProxies),
@@ -90,6 +97,12 @@ func New(cfg Config) http.Handler {
 	}
 	if s.site == nil {
 		s.site = siteauth.Unconfigured{}
+	}
+	if s.siteURL == "" {
+		// A handler built without a site address still answers a linking
+		// attempt, and the page it names is the website's own: a build that
+		// forgot the value must not point a player at the API.
+		s.siteURL = strings.TrimRight(skinsconfig.DefaultSiteURL, "/")
 	}
 
 	mux := http.NewServeMux()

@@ -123,6 +123,28 @@ sudo ufw status numbered
 
 Do not touch the rule that already allows 39079.
 
+## 5a. The Skins API, placed behind the installer instance (optional)
+
+The Skins service keeps its own MySQL, its own files and its own loopback
+listener; it is published **behind** the instance that already owns the public
+address, as a path. It needs no port, no certificate and no DNS record of its
+own:
+
+1. run `nebula-skins` from `skins/` as usual, bound to `127.0.0.1:39082`
+   (`skins/skins.env.example`); its `SKINS_PUBLIC_BASE_URL` is that instance's
+   `PUBLIC_BASE_URL` plus `/api/skins`;
+2. in that instance's environment file, set
+   `SKINS_URL=http://127.0.0.1:39082` and restart it;
+3. `<that PUBLIC_BASE_URL>/api/skins/healthz` now answers from the service,
+   and `<that PUBLIC_BASE_URL>/api` lists it next to the routes.
+
+Nothing is opened in the firewall: 39082 stays on the loopback. Every existing
+route — `/`, `/api`, `/healthz`, `/installer/...`, `/client/...`,
+`/launcher/...` — answers exactly as before, and an instance without
+`SKINS_URL` answers 503 `skins_not_configured` under the prefix. The launcher is
+built with `-X …config.SkinsBaseURL=<that PUBLIC_BASE_URL>/api/skins`; a build
+without it carries the same form of the address.
+
 ## 6. Verify the deployment
 
 From the server itself:

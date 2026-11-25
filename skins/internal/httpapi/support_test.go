@@ -166,6 +166,7 @@ func newHarnessWith(t *testing.T, site siteauth.Provider, trusted []netip.Prefix
 		Site:           site,
 		Logger:         logx.NewWith(logs, false),
 		PublicBaseURL:  "https://skins.example.test",
+		SiteURL:        "https://nebula.example.test",
 		Now:            clock.Now,
 		Limiter:        ratelimit.New(clock.Now),
 		TrustedProxies: trusted,

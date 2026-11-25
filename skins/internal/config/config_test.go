@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -10,7 +11,7 @@ import (
 func setEnv(t *testing.T, values map[string]string) {
 	t.Helper()
 	for _, name := range []string{
-		EnvListen, EnvPublicBaseURL, EnvDSN, EnvStorageDir, EnvLogDebug,
+		EnvListen, EnvPublicBaseURL, EnvSiteURL, EnvDSN, EnvStorageDir, EnvLogDebug,
 		EnvShutdownTimeout, EnvDBMaxOpen, EnvDBMaxIdle, EnvDBConnLifetime,
 		EnvAllowNonLoopback, EnvAllowPlainHTTP, EnvMigrate, EnvTrustedProxies,
 	} {
@@ -179,5 +180,60 @@ func TestDescribeAndRedactedDSNHideThePassword(t *testing.T) {
 	}
 	if !strings.Contains(cfg.RedactedDSN(), "nebula_skins") {
 		t.Fatalf("the redacted DSN lost the database name: %q", cfg.RedactedDSN())
+	}
+}
+
+
+// TestTheAddressesAreTheOnesTheProductAlreadyHas pins the placement: the API
+// is a prefix on the distribution server's own address, and the page a player
+// confirms a linking code on is the website's. Neither is a new host, and no
+// DNS record is added for this service.
+func TestTheAddressesAreTheOnesTheProductAlreadyHas(t *testing.T) {
+	setEnv(t, map[string]string{EnvDSN: goodDSN})
+	cfg, err := FromEnv("test")
+	if err != nil {
+		t.Fatalf("FromEnv: %v", err)
+	}
+	api, err := url.Parse(cfg.PublicBaseURL)
+	if err != nil {
+		t.Fatalf("%s: %v", EnvPublicBaseURL, err)
+	}
+	if api.Scheme != "https" || api.Host != "installer.nebula.xyz.ci:39079" || api.Path != "/api/skins" {
+		t.Fatalf("%s = %q, want the distribution server's address plus the API prefix",
+			EnvPublicBaseURL, cfg.PublicBaseURL)
+	}
+	site, err := url.Parse(cfg.SiteURL)
+	if err != nil || site.Scheme != "https" || site.Host != "nebula.xyz.ci" || site.Path != "" {
+		t.Fatalf("%s = %q, want the website", EnvSiteURL, cfg.SiteURL)
+	}
+
+	// A base a route cannot be appended to is refused at startup, because
+	// /link, /v1/me and /v1/users/{uuid}/skin.png are built from it.
+	for _, bad := range []string{
+		"https://installer.nebula.xyz.ci:39079/api//skins",
+		"https://installer.nebula.xyz.ci:39079/api/../skins",
+		"https://installer.nebula.xyz.ci:39079/api/skins/",
+	} {
+		setEnv(t, map[string]string{EnvDSN: goodDSN, EnvPublicBaseURL: bad})
+		if _, err := FromEnv("test"); err == nil {
+			t.Fatalf("%q must be refused: a route is appended to it", bad)
+		}
+	}
+
+	// The linking page is the website's own /link, so the site address is a
+	// host without a path and without a query.
+	for _, bad := range []string{
+		"nebula.xyz.ci",
+		"https://nebula.xyz.ci/link",
+		"https://nebula.xyz.ci?code=x",
+	} {
+		setEnv(t, map[string]string{EnvDSN: goodDSN, EnvSiteURL: bad})
+		if _, err := FromEnv("test"); err == nil {
+			t.Fatalf("%q must be refused as %s", bad, EnvSiteURL)
+		}
+	}
+	setEnv(t, map[string]string{EnvDSN: goodDSN, EnvSiteURL: "http://nebula.xyz.ci", EnvAllowPlainHTTP: "1"})
+	if _, err := FromEnv("test"); err != nil {
+		t.Fatalf("a plain http site address is allowed for local development: %v", err)
 	}
 }

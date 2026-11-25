@@ -22,6 +22,7 @@ import (
 const (
 	EnvListen           = "SKINS_LISTEN"
 	EnvPublicBaseURL    = "SKINS_PUBLIC_BASE_URL"
+	EnvSiteURL          = "SKINS_SITE_URL"
 	EnvDSN              = "SKINS_DSN"
 	EnvStorageDir       = "SKINS_STORAGE_DIR"
 	EnvLogDebug         = "SKINS_LOG_DEBUG"
@@ -37,8 +38,17 @@ const (
 
 // Defaults, which are the production values of docs/CONTRACT-SKINS.md §5.
 const (
-	DefaultListen            = "127.0.0.1:39082"
-	DefaultPublicBaseURL     = "https://skins.nebula.xyz.ci"
+	DefaultListen = "127.0.0.1:39082"
+	// DefaultPublicBaseURL is the API's address as clients use it: the
+	// distribution server's own public address plus the prefix that server
+	// publishes the API under. The service therefore needs no host, no port
+	// and no certificate of its own, and no DNS record is added for it.
+	DefaultPublicBaseURL = "https://installer.nebula.xyz.ci:39079/api/skins"
+	// DefaultSiteURL is the website, which is where a player confirms a
+	// linking code. The API's address is not a page, so the URL a linking
+	// attempt answers with is built from this one and never from
+	// DefaultPublicBaseURL.
+	DefaultSiteURL           = "https://nebula.xyz.ci"
 	DefaultStorageDir        = "/var/lib/nebula-skins"
 	DefaultShutdownTimeout   = 25 * time.Second
 	DefaultDBMaxOpen         = 10
@@ -55,8 +65,14 @@ const (
 type Config struct {
 	// Listen is the TCP address the API binds, loopback by default.
 	Listen string
-	// PublicBaseURL is the address clients and the site use.
+	// PublicBaseURL is the address clients and the site use: the distribution
+	// server's public address plus the prefix that server publishes the API
+	// under, so the API is a path on an address the product already has.
 	PublicBaseURL string
+	// SiteURL is the website's own address. A player confirms a linking code
+	// on that site, so the URL a linking attempt answers with is built from
+	// this one: the API's address is not a page.
+	SiteURL string
 	// DSN is the MySQL DSN. It is never printed.
 	DSN string
 	// StorageDir holds the skin files.
@@ -95,6 +111,7 @@ func FromEnv(version string) (Config, error) {
 	c := Config{
 		Listen:            stringEnv(EnvListen, DefaultListen),
 		PublicBaseURL:     strings.TrimRight(stringEnv(EnvPublicBaseURL, DefaultPublicBaseURL), "/"),
+		SiteURL:           strings.TrimRight(stringEnv(EnvSiteURL, DefaultSiteURL), "/"),
 		DSN:               strings.TrimSpace(os.Getenv(EnvDSN)),
 		StorageDir:        stringEnv(EnvStorageDir, DefaultStorageDir),
 		Debug:             boolEnv(EnvLogDebug, false),
@@ -143,6 +160,26 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%s must be https: no token is sent over plain http "+
 			"(set %s=1 only for local development)", EnvPublicBaseURL, EnvAllowPlainHTTP)
 	}
+	// The API is a path on the distribution server, not a host of its own, so
+	// a base address with a stray path would compose addresses no client can
+	// reach: /link, /v1/me and /v1/users/{uuid}/skin.png are appended to it.
+	if path := strings.TrimSpace(parsed.Path); path != "" && !validBasePath(path) {
+		return fmt.Errorf("%s must be a prefix a route can be appended to: %q", EnvPublicBaseURL, path)
+	}
+
+	site, err := url.Parse(c.SiteURL)
+	if err != nil || site.Host == "" {
+		return fmt.Errorf("%s is not a URL: %q", EnvSiteURL, c.SiteURL)
+	}
+	if !c.AllowPlainHTTP && !strings.EqualFold(site.Scheme, "https") {
+		return fmt.Errorf("%s must be https: the linking page is where a player confirms a code", EnvSiteURL)
+	}
+	if path := strings.TrimSpace(site.Path); path != "" && path != "/" {
+		return fmt.Errorf("%s is the website's own address without a path: the linking page is its /link", EnvSiteURL)
+	}
+	if site.RawQuery != "" || site.Fragment != "" {
+		return fmt.Errorf("%s must carry no query and no fragment", EnvSiteURL)
+	}
 
 	if strings.TrimSpace(c.StorageDir) == "" {
 		return fmt.Errorf("%s is empty: the skin files need a directory", EnvStorageDir)
@@ -167,6 +204,7 @@ func (c Config) Describe() string {
 	lines := []string{
 		"listen=" + c.Listen,
 		"publicBaseURL=" + c.PublicBaseURL,
+		"siteURL=" + c.SiteURL,
 		"trustedProxies=" + describePrefixes(c.TrustedProxies),
 		"storageDir=" + c.StorageDir,
 		"dsn=" + c.RedactedDSN(),
@@ -198,8 +236,16 @@ func (c Config) RedactedDSN() string {
 	return credentials + dsn[at:]
 }
 
-// isLoopback reports whether a listen host never leaves the machine.
-func isLoopback(host string) bool {
+// validBasePath reports whether a base URL's path is one a route can be
+// appended to: absolute, without a parent step and without a doubled slash.
+func validBasePath(path string) bool {
+	if !strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") {
+		return false
+	}
+	return !strings.Contains(path, "//") && !strings.Contains(path, "..")
+}
+
+// isLoopback reports whether a listen host never leaves the machine.func isLoopback(host string) bool {
 	host = strings.TrimSpace(strings.Trim(host, "[]"))
 	if host == "" || strings.EqualFold(host, "localhost") {
 		return true

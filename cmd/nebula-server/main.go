@@ -59,6 +59,13 @@ func main() {
 		logger.Error("cannot start", "error", err)
 		os.Exit(2)
 	}
+	// SKINS_URL is optional — an instance without the Skins service is a
+	// correct deployment of everything else — but a value that is not an
+	// address would answer every skin request with a 502 nobody can explain.
+	if err := cfg.ValidateSkins(); err != nil {
+		logger.Error("cannot start", "error", err)
+		os.Exit(2)
+	}
 	if cfg.Token == "" {
 		logger.Warn("GITHUB_TOKEN is missing: private installer, launcher and client releases will return 503")
 	}
@@ -133,12 +140,14 @@ func printConfiguration(cfg releaseserve.Config, webAddr string) {
 	fmt.Printf("distributionListen=%s\nwebsiteListen=%s\npublicBaseURL=%s\nsiteURL=%s\n"+
 		"installerURL=%s\ninstallerChecksumURL=%s\nserveComponent=%s\ntoken=%s\n"+
 		"installer=%s@%s\nlauncher=%s@%s\nclient=%s@%s\n"+
+		"skinsURL=%s\nskinsPublicURL=%s\n"+
 		"assetCacheTTL=%s\ngithubTimeout=%s\nstrictManifest=%t\n",
 		cfg.Listen, orNone(webAddr), cfg.PublicBaseURL, cfg.SiteURL,
 		cfg.InstallerURL(), cfg.InstallerChecksumURL(), serving(cfg.ServeComponent), described(cfg.Token),
 		cfg.Installer.Repo, cfg.Installer.Tag,
 		cfg.Launcher.Repo, cfg.Launcher.Tag,
 		cfg.Client.Repo, cfg.Client.Tag,
+		orMissingSkins(cfg.SkinsURL), cfg.SkinsPublicURL(),
 		cfg.AssetCacheTTL, cfg.APITimeout, cfg.StrictManifestURL)
 }
 
@@ -146,6 +155,15 @@ func printConfiguration(cfg releaseserve.Config, webAddr string) {
 func orNone(value string) string {
 	if strings.TrimSpace(value) == "" {
 		return "none (served on distributionListen)"
+	}
+	return value
+}
+
+// orMissingSkins renders an absent SKINS_URL so a deployment that does not
+// place the Skins API here is unambiguous in the printed configuration.
+func orMissingSkins(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "not placed behind this server (the " + releaseserve.SkinsPrefix + " prefix answers 503)"
 	}
 	return value
 }

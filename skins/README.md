@@ -5,8 +5,12 @@ tokens, and the PNG files on disk. It is the service described by
 [`docs/CONTRACT-SKINS.md`](../docs/CONTRACT-SKINS.md) of the launcher
 repository.
 
-It is a **separate process** inside this repository: it does not touch
-`nebula-server`, its ports (39079, 39080, 39081) or its routes.
+It is a **separate process** inside this repository, with its own MySQL and its
+own skin files, and it is published **behind** `nebula-server`: that server
+already owns the product's public address, so the API answers as a path on it —
+`<PUBLIC_BASE_URL>/api/skins/...` — and `nebula-server` passes the request to
+`127.0.0.1:39082` with the prefix removed. No host, no port and no certificate
+is added for it, and no DNS record changes.
 
 ```
 skins/
@@ -57,8 +61,10 @@ polls late is told the attempt is over rather than that it never existed.
 
 ## Behind the reverse proxy
 
-The API binds `127.0.0.1:39082` and a reverse proxy publishes it, so the peer
-of every request is the proxy and not the client. A rate limit is then counted
+The API binds `127.0.0.1:39082` and `nebula-server` publishes it, so the peer
+of every request is the proxy and not the client. That server appends the
+client's own address to `X-Forwarded-For`, so the chain is `client, 127.0.0.1`,
+and the client is what a limit is counted against. A rate limit is counted
 against the address in `X-Forwarded-For` or `X-Real-IP` **only** when that
 peer is on `SKINS_TRUSTED_PROXIES`:
 

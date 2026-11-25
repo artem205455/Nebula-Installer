@@ -23,6 +23,15 @@ Both names reach the same handler on `LISTEN`, so one listener serves the page
 and every download. `WEB_LISTEN` is optional and only adds a second local
 address for a proxy that wants the site separately.
 
+The Nebula Skins API is **not a host of its own**. One instance — the one at the
+product's public address — passes `/api/skins/...` to the Skins service in
+`SKINS_URL` with the prefix removed, so the API is a path on an address this
+product already has. The service keeps its own MySQL, its own files and its own
+loopback listener; no port, no certificate and no DNS record is added for it,
+and every route above keeps answering as before. An instance without
+`SKINS_URL` answers 503 `skins_not_configured` under that prefix, which is what
+the client and launcher instances do.
+
 The website is embedded from `internal/web/site`. It does not need a separate
 web host or filesystem deployment.
 
@@ -34,6 +43,7 @@ web host or filesystem deployment.
 | GET/HEAD | `/assets/...` | The site's stylesheet, script and logo |
 | GET/HEAD | `/healthz` | Health, public addresses and repository configuration |
 | GET | `/api` | JSON route index |
+| GET/HEAD, POST, DELETE | `/api/skins/...` | The Nebula Skins API, passed to the service in `SKINS_URL` with the prefix removed |
 | GET/HEAD | `/installer/stable/NebulaInstaller.exe` | `Nebula-Installer@installer-stable` |
 | GET/HEAD | `/installer/stable/NebulaInstaller.exe.sha256` | Installer checksum |
 | GET/HEAD | `/launcher/stable/launcher-manifest.json` | Signed launcher manifest |
@@ -55,6 +65,7 @@ See `server/plugged-host.env.example`. Required values:
 | `GITHUB_TOKEN` | Fine-grained PAT, Contents: Read-only on all three private repos |
 | `LISTEN` | `:39079` |
 | `WEB_LISTEN` | Empty by default; set it only to bind the site on a second local port |
+| `SKINS_URL` | Empty by default; the Skins service's own address (`http://127.0.0.1:39082`) on the instance that publishes `/api/skins/...` |
 | `PUBLIC_BASE_URL` | `https://installer.nebula.xyz.ci` (also the default) |
 | `SITE_URL` | `https://nebula.xyz.ci` (also the default) |
 | `SERVE_COMPONENT` | Empty |

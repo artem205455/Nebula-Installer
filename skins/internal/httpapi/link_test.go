@@ -77,7 +77,10 @@ func TestTheLinkLifecycle(t *testing.T) {
 	if begin.ExpiresIn != int(store.LinkLifetime/time.Second) {
 		t.Fatalf("expiresIn = %d, want 600", begin.ExpiresIn)
 	}
-	if want := "https://skins.example.test/link?code=" + begin.Code; begin.URL != want {
+	// The page a player confirms the code on is the website's own address,
+	// and the API is a prefix on the distribution server: the two are never
+	// the same address.
+	if want := "https://nebula.example.test/link?code=" + begin.Code; begin.URL != want {
 		t.Fatalf("url = %q, want %q", begin.URL, want)
 	}
 

@@ -2,6 +2,7 @@ package releaseserve
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -41,6 +42,12 @@ type Config struct {
 	// It is reported by /healthz and /api; the page itself is served by this
 	// process, so the two names can share one deployment.
 	SiteURL string
+	// SkinsURL is the address of the Nebula Skins service this server
+	// publishes under SkinsPrefix, e.g. "http://127.0.0.1:39082". It is the
+	// service's own loopback listener: the service is not given a host, a port
+	// or a certificate of its own, and an empty value means it is not placed
+	// here — the prefix then answers 503 with a message that says so.
+	SkinsURL string
 	// Token is the GitHub PAT. It never leaves the server.
 	Token string
 	// APIBase is the GitHub API root, for GitHub Enterprise or tests.
@@ -92,6 +99,7 @@ func FromEnv(version string) Config {
 		Listen:        envString("LISTEN", ":8080"),
 		PublicBaseURL: strings.TrimRight(envString("PUBLIC_BASE_URL", DefaultPublicBaseURL), "/"),
 		SiteURL:       strings.TrimRight(envString("SITE_URL", DefaultSiteURL), "/"),
+		SkinsURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("SKINS_URL")), "/"),
 		Token:         strings.TrimSpace(os.Getenv("GITHUB_TOKEN")),
 		APIBase:       strings.TrimRight(envString("GITHUB_API", "https://api.github.com"), "/"),
 		// The empty default is deliberate: one process serves both components
@@ -131,6 +139,48 @@ func (c Config) InstallerURL() string {
 // InstallerChecksumURL is the public address of the installer's checksum file.
 func (c Config) InstallerChecksumURL() string {
 	return c.PublicBaseURL + "/" + c.Installer.Name + "/stable/" + InstallerChecksum
+}
+
+// SkinsPublicURL is the address clients use for the Skins API: this server's
+// own public address plus SkinsPrefix. The API therefore needs no host, no port
+// and no certificate of its own — it is a path on the address this product
+// already publishes.
+func (c Config) SkinsPublicURL() string {
+	return c.PublicBaseURL + SkinsPrefix
+}
+
+// hasSkins reports whether the Skins service is placed behind this server.
+func (c Config) hasSkins() bool {
+	return strings.TrimSpace(c.SkinsURL) != ""
+}
+
+// ValidateSkins refuses a SKINS_URL this server cannot proxy to.
+//
+// It is separate from Valid because an instance without the Skins service is a
+// correct deployment: the prefix then answers 503 with a message that names the
+// variable, which is easier to read than a connection error.
+func (c Config) ValidateSkins() error {
+	raw := strings.TrimSpace(c.SkinsURL)
+	if raw == "" {
+		return nil
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return newError(CodeSkinsNotConfigured,
+			"SKINS_URL must be the service's address, e.g. http://127.0.0.1:39082, got "+strconv.Quote(raw), err)
+	}
+	if !strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https") {
+		return newError(CodeSkinsNotConfigured,
+			"SKINS_URL must be http or https, got "+strconv.Quote(parsed.Scheme), nil)
+	}
+	if path := strings.TrimSpace(parsed.Path); path != "" && path != "/" {
+		return newError(CodeSkinsNotConfigured,
+			"SKINS_URL is the service's own address without a path; the prefix "+SkinsPrefix+" is this server's", nil)
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return newError(CodeSkinsNotConfigured, "SKINS_URL must carry no query and no fragment", nil)
+	}
+	return nil
 }
 
 // Component returns the component for a path segment.

@@ -71,6 +71,11 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /api", s.handleIndex)
+	// The Skins API is a path on this address, not a host or a port of its
+	// own: every method under it belongs to the service and is passed on with
+	// the prefix removed.
+	mux.HandleFunc(SkinsPrefix, s.handleSkinsPrefix)
+	mux.Handle(SkinsPrefix+"/", s.skinsHandler())
 	mux.HandleFunc("GET /installer/stable/installer-info.json", s.handleInstallerInfo)
 	mux.HandleFunc("GET /{component}/stable/{asset}", s.handleAsset)
 	mux.HandleFunc("GET /", s.handleSite)
@@ -143,6 +148,14 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"installer":      s.cfg.InstallerURL(),
 		"checksum":       s.cfg.InstallerChecksumURL(),
 		"routes":         routes,
+		// The Skins API is part of this address, so the route list names it
+		// with the prefix it answers under and whether this instance
+		// publishes it.
+		"skins": map[string]any{
+			"prefix":     SkinsPrefix,
+			"url":        s.cfg.SkinsPublicURL(),
+			"configured": s.cfg.hasSkins(),
+		},
 	})
 }
 
@@ -166,6 +179,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		},
 		"assetCacheTTL":  s.cfg.AssetCacheTTL.String(),
 		"strictManifest": s.cfg.StrictManifestURL,
+		// The Skins API is a path on this address: /healthz says where it
+		// answers and whether the service is placed behind this instance.
+		"skins": map[string]any{
+			"url":        s.cfg.SkinsPublicURL(),
+			"prefix":     SkinsPrefix,
+			"configured": s.cfg.hasSkins(),
+		},
 	})
 }
 
