@@ -37,18 +37,14 @@ const (
 )
 
 // Defaults, which are the production values of docs/CONTRACT-SKINS.md §5.
+//
+// DefaultPublicBaseURL is the API's address as clients use it: the distribution
+// server's own public address plus the prefix that server publishes the API
+// under. The API therefore has no host, no port and no certificate of its own,
+// and no DNS record is added for it.
 const (
-	DefaultListen = "127.0.0.1:39082"
-	// DefaultPublicBaseURL is the API's address as clients use it: the
-	// distribution server's own public address plus the prefix that server
-	// publishes the API under. The service therefore needs no host, no port
-	// and no certificate of its own, and no DNS record is added for it.
-	DefaultPublicBaseURL = "https://installer.nebula.xyz.ci:39079/api/skins"
-	// DefaultSiteURL is the website, which is where a player confirms a
-	// linking code. The API's address is not a page, so the URL a linking
-	// attempt answers with is built from this one and never from
-	// DefaultPublicBaseURL.
-	DefaultSiteURL           = "https://nebula.xyz.ci"
+	DefaultListen            = "127.0.0.1:39082"
+	DefaultPublicBaseURL     = "https://installer.nebula.xyz.ci:39079/api/skins"
 	DefaultStorageDir        = "/var/lib/nebula-skins"
 	DefaultShutdownTimeout   = 25 * time.Second
 	DefaultDBMaxOpen         = 10
@@ -60,6 +56,11 @@ const (
 	// one of these is never taken from a header.
 	DefaultTrustedProxies = "127.0.0.0/8,::1/128"
 )
+
+// DefaultSiteURL is the website, which is where a player confirms a linking
+// code. The API's address is not a page, so the URL a linking attempt answers
+// with is built from this one and never from DefaultPublicBaseURL.
+const DefaultSiteURL = "https://nebula.xyz.ci"
 
 // Config is one resolved configuration.
 type Config struct {

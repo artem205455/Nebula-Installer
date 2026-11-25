@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nebula-client/installer/skins/internal/health"
 	skinsconfig "github.com/nebula-client/installer/skins/internal/config"
+	"github.com/nebula-client/installer/skins/internal/health"
 	"github.com/nebula-client/installer/skins/internal/ratelimit"
 	"github.com/nebula-client/installer/skins/internal/siteauth"
 	"github.com/nebula-client/installer/skins/internal/storage"
