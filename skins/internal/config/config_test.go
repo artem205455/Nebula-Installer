@@ -183,7 +183,6 @@ func TestDescribeAndRedactedDSNHideThePassword(t *testing.T) {
 	}
 }
 
-
 // TestTheAddressesAreTheOnesTheProductAlreadyHas pins the placement: the API
 // is a prefix on the distribution server's own address, and the page a player
 // confirms a linking code on is the website's. Neither is a new host, and no
