@@ -109,6 +109,7 @@ func New(cfg Config) http.Handler {
 	route("/v1/link/{state}", "GET /v1/link/{state}", s.handleLinkState)
 	route("/v1/me", "GET /v1/me", s.handleMe)
 	route("/v1/me/skin", "POST, DELETE /v1/me/skin", s.handleSkin)
+	route("/v1/me/skins", "GET /v1/me/skins", s.handleMySkins)
 	route("/v1/tokens/refresh", "POST /v1/tokens/refresh", s.handleRefresh)
 	route("/v1/logout", "POST /v1/logout", s.handleLogout)
 	route("/v1/users/{uuid}", "GET /v1/users/{uuid}", s.handleProfile)
