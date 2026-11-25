@@ -43,8 +43,9 @@ The installer release is the private `installer-stable` release in
 
 ## Health and smoke checks
 
-- `GET /healthz` on the distribution host should report tokenConfigured=true
-  and the three repository/tag pairs.
+- `GET /healthz` on the distribution host answers `"status": "ok"` and
+  `"serveComponent"`; a token is configured when a release route does **not**
+  answer 503 `server_not_configured` — the probe itself says nothing about it.
 - `GET /` on port 39079 returns the API route index.
 - `GET /` on port 39082 returns the website.
 - Test the installer EXE, its SHA-256, and both component manifests before

@@ -191,8 +191,10 @@ func TestApiAdvertisesThePublicAddresses(t *testing.T) {
 	}
 }
 
-// TestHealthReportsThePublicAddresses is what a deployment is checked against.
-func TestHealthReportsThePublicAddresses(t *testing.T) {
+// TestHealthSaysNothingButThatItAnswers is what a public probe may say: which
+// build answers and which component it serves, and no token, repository, cache
+// lifetime, strictness switch or internal service address.
+func TestHealthSaysNothingButThatItAnswers(t *testing.T) {
 	s := installerSetup(t)
 	cfg := s.server.cfg
 
@@ -200,17 +202,18 @@ func TestHealthReportsThePublicAddresses(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
-	for _, want := range []string{
-		`"siteURL": "` + cfg.SiteURL + `"`,
-		`"installerURL": "` + cfg.InstallerURL() + `"`,
-		`"tokenConfigured": true`,
-	} {
+	for _, want := range []string{`"status": "ok"`, `"serveComponent":`} {
 		if !strings.Contains(string(body), want) {
-			t.Fatalf("health does not report %q: %s", want, body)
+			t.Fatalf("health does not say %q: %s", want, body)
 		}
 	}
-	if strings.Contains(string(body), "test-token") {
-		t.Fatal("health leaked the token")
+	for _, leak := range []string{
+		"test-token", "tokenConfigured", `"repo"`, `"tag"`, "assetCacheTTL",
+		"strictManifest", "publicBaseURL", "skins", ":3908", cfg.SkinsURL,
+	} {
+		if leak != "" && strings.Contains(string(body), leak) {
+			t.Fatalf("health says %q: %s", leak, body)
+		}
 	}
 }
 

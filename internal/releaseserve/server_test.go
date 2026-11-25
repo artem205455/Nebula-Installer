@@ -518,28 +518,34 @@ func TestMissingTokenIs503(t *testing.T) {
 	if health.StatusCode != http.StatusOK {
 		t.Fatalf("health status = %d", health.StatusCode)
 	}
-	if !strings.Contains(string(healthBody), `"tokenConfigured": false`) {
-		t.Fatalf("health should report the missing token: %s", healthBody)
+	// Whether a token is configured is an operator's business: the public
+	// probe says that this instance answers, and nothing about its setup.
+	if strings.Contains(string(healthBody), "tokenConfigured") {
+		t.Fatalf("health says whether a token is configured: %s", healthBody)
 	}
 }
 
-func TestHealthReportsConfiguration(t *testing.T) {
+// TestHealthIsMinimal is what a public probe may say: that this instance
+// answers, which build it is and which component it serves — and no token,
+// repository, cache lifetime, strictness switch or service address.
+func TestHealthIsMinimal(t *testing.T) {
 	s := newTestServer(t, nil)
 	resp, body := get(t, s.http.URL+"/healthz", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
-	for _, want := range []string{
-		`"tokenConfigured": true`,
-		`"repo": "artem205455/Nebula-Launcher"`,
-		`"tag": "client-stable"`,
-	} {
+	for _, want := range []string{`"status": "ok"`, `"version": "test"`, `"serveComponent":`} {
 		if !strings.Contains(string(body), want) {
 			t.Fatalf("health body is missing %s: %s", want, body)
 		}
 	}
-	if strings.Contains(string(body), "test-token") {
-		t.Fatal("health leaked the token")
+	for _, leak := range []string{
+		"tokenConfigured", `"repo"`, `"tag"`, "assetCacheTTL", "strictManifest",
+		"publicBaseURL", "skins", ":3908", "test-token",
+	} {
+		if strings.Contains(string(body), leak) {
+			t.Fatalf("health says %q: %s", leak, body)
+		}
 	}
 }
 
@@ -577,6 +583,13 @@ func TestIndexListsTheRoutes(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "application/vnd.microsoft.portable-executable") {
 		t.Fatalf("the route list reports the wrong type for the installer: %s", body)
+	}
+	// Which repository and which tag a release comes from is an operator's
+	// detail: a public route list names the path and the component only.
+	for _, leak := range []string{`"repository"`, `"tag"`, "artem205455/", `"configured"`} {
+		if strings.Contains(string(body), leak) {
+			t.Fatalf("the route list says %q: %s", leak, body)
+		}
 	}
 }
 

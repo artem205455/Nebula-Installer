@@ -126,10 +126,11 @@ func TestEveryMethodAndBodyReachTheService(t *testing.T) {
 	}
 }
 
-// TestWithoutTheServiceThePrefixNamesTheSetting proves a deployment without
-// the Skins service is a correct one: the prefix answers 503 and names the
-// variable, instead of a connection error nobody can explain.
-func TestWithoutTheServiceThePrefixNamesTheSetting(t *testing.T) {
+// TestWithoutTheServiceThePrefixIsRefusedSafely proves a deployment without
+// the Skins service is a correct one: the prefix answers 503 with the
+// contract's code, and its sentence tells a player nothing about this
+// instance's environment. The prefix itself names its route and nothing else.
+func TestWithoutTheServiceThePrefixIsRefusedSafely(t *testing.T) {
 	s := newTestServer(t, nil)
 
 	resp, body := get(t, s.http.URL+SkinsPrefix+"/v1/me", nil)
@@ -139,16 +140,18 @@ func TestWithoutTheServiceThePrefixNamesTheSetting(t *testing.T) {
 	if code := errorCode(resp); code != CodeSkinsNotConfigured {
 		t.Fatalf("code = %q", code)
 	}
-	if !strings.Contains(string(body), "SKINS_URL") {
-		t.Fatalf("the answer does not name the setting: %s", body)
+	for _, leak := range []string{"SKINS_URL", "127.0.0.1", ":3908", "loopback"} {
+		if strings.Contains(string(body), leak) {
+			t.Fatalf("the refusal names %q: %s", leak, body)
+		}
 	}
 
-	// The prefix itself says what this server knows, and it is not a 404.
 	resp, body = get(t, s.http.URL+SkinsPrefix, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("the prefix = %d (%s)", resp.StatusCode, body)
 	}
 	var answer struct {
+		Name       string `json:"name"`
 		Prefix     string `json:"prefix"`
 		URL        string `json:"url"`
 		Configured bool   `json:"configured"`
@@ -156,16 +159,50 @@ func TestWithoutTheServiceThePrefixNamesTheSetting(t *testing.T) {
 	if err := json.Unmarshal(body, &answer); err != nil {
 		t.Fatalf("the prefix answer: %v (%s)", err, body)
 	}
-	if answer.Prefix != SkinsPrefix || answer.Configured {
+	if answer.Prefix != SkinsPrefix || answer.Name != "Nebula Skins" {
 		t.Fatalf("the prefix reports %+v", answer)
 	}
-	if want := s.server.cfg.SkinsPublicURL(); answer.URL != want {
-		t.Fatalf("the prefix reports %q, want %q", answer.URL, want)
+	if answer.URL != "" || answer.Configured {
+		t.Fatalf("the prefix reports the service: %+v", answer)
+	}
+}
+
+// TestTheIndexNamesThePathAndNothingElse proves the diagnostics stop at the
+// public surface: the route list names the prefix, the health probe says
+// nothing about the service, and neither carries the service's own address or
+// whether this instance is configured.
+func TestTheIndexNamesThePathAndNothingElse(t *testing.T) {
+	skins := newFakeSkins(t)
+	s := newTestServer(t, func(c *Config) { c.SkinsURL = skins.URL })
+	inside := s.server.cfg.SkinsURL
+
+	resp, body := get(t, s.http.URL+"/api", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/api = %d", resp.StatusCode)
+	}
+	if !strings.Contains(string(body), `"prefix": "`+SkinsPrefix+`"`) {
+		t.Fatalf("/api does not name the prefix: %s", body)
+	}
+	for _, leak := range []string{inside, "127.0.0.1", `"configured"`} {
+		if strings.Contains(string(body), leak) {
+			t.Fatalf("/api says %q: %s", leak, body)
+		}
+	}
+
+	health, healthBody := get(t, s.http.URL+"/healthz", nil)
+	if health.StatusCode != http.StatusOK {
+		t.Fatalf("/healthz = %d", health.StatusCode)
+	}
+	for _, leak := range []string{"skins", inside, "127.0.0.1", `"configured"`} {
+		if strings.Contains(string(healthBody), leak) {
+			t.Fatalf("/healthz says %q: %s", leak, healthBody)
+		}
 	}
 }
 
 // TestAServiceThatDoesNotAnswerIsRefused proves a service that is gone is a
-// 502 with the contract's code, not a lost request.
+// 502 with the contract's code, not a lost request — and the sentence never
+// names the service's own address.
 func TestAServiceThatDoesNotAnswerIsRefused(t *testing.T) {
 	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	address := dead.URL
@@ -178,6 +215,9 @@ func TestAServiceThatDoesNotAnswerIsRefused(t *testing.T) {
 	}
 	if code := errorCode(resp); code != CodeSkinsUnavailable {
 		t.Fatalf("code = %q", code)
+	}
+	if strings.Contains(string(body), "127.0.0.1") || strings.Contains(string(body), ":39") {
+		t.Fatalf("the refusal names the service's address: %s", body)
 	}
 }
 
@@ -218,31 +258,79 @@ func TestTheSkinsAddressIsAPrefixOnThePublicAddress(t *testing.T) {
 	}
 }
 
-// TestTheIndexAndHealthPlaceTheServiceOnThisAddress proves the route list and
-// the health probe say where the API answers and whether this instance
-// publishes it.
-func TestTheIndexAndHealthPlaceTheServiceOnThisAddress(t *testing.T) {
+// count is how many requests reached the service.
+func (f *fakeSkins) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.paths)
+}
+
+// TestTheAdminPATCHReachesTheService is the method the API's catalog needs
+// and the proxy used to drop: PATCH /v1/admin/capes/{id} reaches the service
+// with its body and its token, like every other method the API uses.
+func TestTheAdminPATCHReachesTheService(t *testing.T) {
 	skins := newFakeSkins(t)
 	s := newTestServer(t, func(c *Config) { c.SkinsURL = skins.URL })
-	want := s.server.cfg.SkinsPublicURL()
 
-	for _, path := range []string{"/api", "/healthz"} {
-		resp, body := get(t, s.http.URL+path, nil)
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("%s = %d", path, resp.StatusCode)
+	const body = `{"available":false}`
+	req, err := http.NewRequest(http.MethodPatch,
+		s.http.URL+SkinsPrefix+"/v1/admin/capes/3", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer nb_at_test")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("PATCH: %v", err)
+	}
+	answer, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH = %d (%s)", resp.StatusCode, answer)
+	}
+	method, path, auth, seen := skins.last()
+	if method != http.MethodPatch || path != "/v1/admin/capes/3" {
+		t.Fatalf("the service saw %s %s", method, path)
+	}
+	if string(seen) != body {
+		t.Fatalf("the service saw the body %q", seen)
+	}
+	if auth != "Bearer nb_at_test" {
+		t.Fatalf("the service saw the header %q", auth)
+	}
+}
+
+// TestTheMethodsTheAPIDoesNotUseAreRefused is the other half: a method the
+// API does not use is this server's own 405, and it never reaches the
+// service — not even as a request the service would have to refuse.
+func TestTheMethodsTheAPIDoesNotUseAreRefused(t *testing.T) {
+	skins := newFakeSkins(t)
+	s := newTestServer(t, func(c *Config) { c.SkinsURL = skins.URL })
+	before := skins.count()
+
+	for _, method := range []string{http.MethodPut, "TRACE", "CONNECT", "PROPFIND"} {
+		req, err := http.NewRequest(method, s.http.URL+SkinsPrefix+"/v1/me", nil)
+		if err != nil {
+			t.Fatalf("%s request: %v", method, err)
 		}
-		var answer struct {
-			Skins struct {
-				URL        string `json:"url"`
-				Prefix     string `json:"prefix"`
-				Configured bool   `json:"configured"`
-			} `json:"skins"`
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
 		}
-		if err := json.Unmarshal(body, &answer); err != nil {
-			t.Fatalf("%s: %v (%s)", path, err, body)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("%s = %d, want 405", method, resp.StatusCode)
 		}
-		if answer.Skins.URL != want || answer.Skins.Prefix != SkinsPrefix || !answer.Skins.Configured {
-			t.Fatalf("%s reports %+v, want %s", path, answer.Skins, want)
+		if code := errorCode(resp); code != CodeMethodNotAllowed {
+			t.Fatalf("%s code = %q", method, code)
 		}
+		if allow := resp.Header.Get("Allow"); !strings.Contains(allow, http.MethodPatch) {
+			t.Fatalf("%s Allow = %q", method, allow)
+		}
+	}
+	if after := skins.count(); after != before {
+		t.Fatalf("a refused method reached the service: %d request(s)", after-before)
 	}
 }

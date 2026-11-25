@@ -154,8 +154,11 @@ curl -s http://127.0.0.1:39080/healthz | python3 -m json.tool
 curl -s http://127.0.0.1:39081/healthz | python3 -m json.tool
 ```
 
-`/healthz` must show `"tokenConfigured": true`, `"serveComponent": "client"` on
-39080 and `"serveComponent": "launcher"` on 39081.
+`/healthz` is the public probe and says only what is safe: `"status": "ok"` and
+`"serveComponent": "client"` on 39080, `"serveComponent": "launcher"` on 39081.
+Whether a token is configured is checked by a release route (503
+`server_not_configured` means it is not) and by `nebula-server -print-config` on
+the host, never by the public probe.
 
 From anywhere:
 
@@ -271,7 +274,7 @@ environment files out of the repository and world-readable by nobody.
 
 | Symptom | Meaning |
 | --- | --- |
-| `/healthz` says `"tokenConfigured": false` | the environment file is not being read, or `GITHUB_TOKEN` is empty; every release route answers 503 `server_not_configured` |
+| every release route answers `503 server_not_configured` | the environment file is not being read, or `GITHUB_TOKEN` is empty; `/healthz` says only that the instance answers, so the cause is read with `nebula-server -print-config` on the host and in `journalctl` |
 | `404 component_not_served` on a route you expected | the request went to the other component's port |
 | `404 not_published` | the tag, the asset or the release is missing; the message lists the assets that do exist |
 | `502 github_auth` | the token cannot read that repository — check the repository selection and the Contents permission |

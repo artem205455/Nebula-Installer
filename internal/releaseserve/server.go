@@ -78,7 +78,7 @@ func (s *Server) Handler() http.Handler {
 	// with it — net/http refuses two patterns where neither is more specific
 	// in both the method and the path.
 	skins := s.skinsHandler()
-	for _, method := range []string{"GET", "POST", "DELETE"} {
+	for _, method := range skinsMethods {
 		mux.Handle(method+" "+SkinsPrefix+"/", skins)
 	}
 	mux.HandleFunc("GET "+SkinsPrefix, s.handleSkinsPrefix)
@@ -117,12 +117,13 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 }
 
 // Routes the server answers. They are the URLs the installer and the launcher
-// are built with, so they are not configurable per request.
+// are built with, so they are not configurable per request. A route says what
+// it serves and which component it belongs to — never the repository and the
+// tag behind it: which GitHub repository a release is published from is an
+// operator's detail, and a public route list is not the place for it.
 type routeInfo struct {
 	Path        string `json:"path"`
 	Component   string `json:"component"`
-	Repository  string `json:"repository"`
-	Tag         string `json:"tag"`
 	ContentType string `json:"contentType"`
 }
 
@@ -132,17 +133,15 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		if component.Name == s.cfg.Installer.Name {
 			routes = append(routes,
 				routeInfo{Path: "/installer/stable/" + InstallerAsset, Component: component.Name,
-					Repository: component.Repo, Tag: component.Tag, ContentType: assetContentType(InstallerAsset)},
+					ContentType: assetContentType(InstallerAsset)},
 				routeInfo{Path: "/installer/stable/" + InstallerChecksum, Component: component.Name,
-					Repository: component.Repo, Tag: component.Tag, ContentType: assetContentType(InstallerChecksum)},
+					ContentType: assetContentType(InstallerChecksum)},
 			)
 			continue
 		}
 		routes = append(routes, routeInfo{
 			Path:        "/" + component.Name + "/stable/" + component.ManifestName,
 			Component:   component.Name,
-			Repository:  component.Repo,
-			Tag:         component.Tag,
 			ContentType: "application/json; charset=utf-8",
 		})
 	}
@@ -154,44 +153,23 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"installer":      s.cfg.InstallerURL(),
 		"checksum":       s.cfg.InstallerChecksumURL(),
 		"routes":         routes,
-		// The Skins API is part of this address, so the route list names it
-		// with the prefix it answers under and whether this instance
-		// publishes it.
-		"skins": map[string]any{
-			"prefix":     SkinsPrefix,
-			"url":        s.cfg.SkinsPublicURL(),
-			"configured": s.cfg.hasSkins(),
-		},
+		// The Skins API is a path on this address, so the route list names
+		// the prefix and nothing else: whether the service is placed behind
+		// this instance, and at which address, is an operator's detail.
+		"skins": map[string]any{"prefix": SkinsPrefix},
 	})
 }
 
+// handleHealth is the public probe: it says that this instance answers, which
+// build it is and which component it serves, and nothing else. A token, a
+// repository, a cache lifetime, a strictness switch and an internal service
+// address are all an operator's business, and a public probe is not where they
+// are read.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":          "ok",
-		"version":         s.cfg.Version,
-		"publicBaseURL":   s.cfg.PublicBaseURL,
-		"siteURL":         s.cfg.SiteURL,
-		"installerURL":    s.cfg.InstallerURL(),
-		"serveComponent":  s.cfg.servedLabel(),
-		"tokenConfigured": s.cfg.Token != "",
-		"installer": map[string]string{"repo": s.cfg.Installer.Repo, "tag": s.cfg.Installer.Tag},
-		"launcher": map[string]string{
-			"repo": s.cfg.Launcher.Repo,
-			"tag":  s.cfg.Launcher.Tag,
-		},
-		"client": map[string]string{
-			"repo": s.cfg.Client.Repo,
-			"tag":  s.cfg.Client.Tag,
-		},
-		"assetCacheTTL":  s.cfg.AssetCacheTTL.String(),
-		"strictManifest": s.cfg.StrictManifestURL,
-		// The Skins API is a path on this address: /healthz says where it
-		// answers and whether the service is placed behind this instance.
-		"skins": map[string]any{
-			"url":        s.cfg.SkinsPublicURL(),
-			"prefix":     SkinsPrefix,
-			"configured": s.cfg.hasSkins(),
-		},
+		"status":         "ok",
+		"version":        s.cfg.Version,
+		"serveComponent": s.cfg.servedLabel(),
 	})
 }
 

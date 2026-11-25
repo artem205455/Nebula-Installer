@@ -46,6 +46,11 @@ const (
 	// request reached this server, and the service behind it refused, failed or
 	// timed out.
 	CodeSkinsUnavailable = "skins_unavailable"
+	// CodeMethodNotAllowed means a method that the Skins API does not use was
+	// sent to its prefix. It is refused here, before the service sees it, so a
+	// method that the mux did not register for the prefix cannot reach the
+	// service through another route.
+	CodeMethodNotAllowed = "method_not_allowed"
 )
 
 // Error is an HTTP error with a stable code and a message safe to return to a
@@ -83,6 +88,8 @@ func statusFor(code string) int {
 		return http.StatusServiceUnavailable
 	case CodeNotFound, CodeNotServed:
 		return http.StatusNotFound
+	case CodeMethodNotAllowed:
+		return http.StatusMethodNotAllowed
 	case CodeGitHubUnreachable:
 		return http.StatusGatewayTimeout
 	case CodeGitHubAuth, CodeGitHubRateLimited, CodeGitHubError,

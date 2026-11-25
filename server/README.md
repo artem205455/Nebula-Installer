@@ -118,8 +118,11 @@ to the private `installer-stable` release in `Nebula-Installer`.
 
 ## Verification
 
-- `GET https://installer.nebula.xyz.ci/healthz` reports
-  `tokenConfigured: true` and all three repository/tag pairs.
+- `GET https://installer.nebula.xyz.ci/healthz` reports `"status": "ok"` and
+  `"serveComponent"`, and nothing about the token or the repositories: a token
+  is configured when a release route does not answer 503
+  `server_not_configured`, and `nebula-server -print-config` on the host says
+  the rest.
 - `GET https://nebula.xyz.ci/` returns the website.
 - `GET https://installer.nebula.xyz.ci/` returns the JSON route index.
 - Download the installer EXE and compare it with the adjacent SHA-256 file.

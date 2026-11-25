@@ -12,9 +12,18 @@ package releaseserve
 //
 // No host, no port and no certificate is added for it, no DNS record changes,
 // and every existing route keeps answering as before: the prefix is one more
-// branch of the same mux. An instance without SKINS_URL answers 503 there with
-// a message that names the variable, because a deployment without the service
-// is a correct deployment of everything else.
+// branch of the same mux.
+//
+// Three rules are this file's own, and they are the whole security of the
+// proxy. The first is that only the methods the API uses are passed on — GET,
+// HEAD, POST, PATCH, DELETE and OPTIONS — and every other one is refused with
+// this server's own 405 before the service sees it, because a method that
+// reached the service through a route meant for something else is a method
+// nobody audited. The second is that the service's own address never leaves
+// this process: it is written to the server's log, and a client gets a
+// sentence that says the service did not answer. The third is that this
+// instance's answer on the prefix itself carries no configuration either —
+// whether the service is placed here is an operator's business.
 
 import (
 	"log/slog"
@@ -22,6 +31,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -38,8 +48,21 @@ const (
 	skinsHeaderTimeout = 20 * time.Second
 )
 
+// skinsMethods are the methods the Skins API uses, and the only ones this
+// server passes on. The list is explicit on purpose: a method is proxied
+// because it was written down here, not because the HTTP client happened to
+// send it.
+var skinsMethods = []string{
+	http.MethodGet,
+	http.MethodHead,
+	http.MethodPost,
+	http.MethodPatch,
+	http.MethodDelete,
+	http.MethodOptions,
+}
+
 // skinsHandler is what answers under SkinsPrefix: the proxy when the service
-// is placed here, and a refusal that names SKINS_URL when it is not.
+// is placed here, and a refusal when it is not.
 func (s *Server) skinsHandler() http.Handler {
 	target, ok := s.skinsTarget()
 	if !ok {
@@ -60,13 +83,37 @@ func (s *Server) skinsHandler() http.Handler {
 	proxy.FlushInterval = -1
 	proxy.ErrorLog = slog.NewLogLogger(s.log.Handler(), slog.LevelWarn)
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		// The service's address is an operator's detail: it is logged here,
+		// where the operator reads it, and never sent to a client.
+		s.log.Warn("the Nebula Skins service did not answer",
+			"route", r.Method+" "+SkinsPrefix, "error", err)
 		s.writeError(w, r, newError(CodeSkinsUnavailable,
-			"the Nebula Skins service did not answer at "+s.cfg.SkinsURL, err))
+			"the Nebula Skins service did not answer", nil))
 	}
 
 	// The prefix belongs to this server; the service serves its routes at its
-	// own root, so the prefix is removed before the request goes on.
-	return http.StripPrefix(SkinsPrefix, proxy)
+	// own root, so the prefix is removed before the request goes on. The
+	// method guard is outside that, so a method the API does not use never
+	// reaches the service at all.
+	return s.skinsMethodGuard(http.StripPrefix(SkinsPrefix, proxy))
+}
+
+// skinsMethodGuard passes on the methods the Skins API uses and refuses every
+// other one with this server's own 405. It is the second lock on the same
+// door as the per-method routes: a request that reached a handler of this
+// server by some other way still cannot reach the service.
+func (s *Server) skinsMethodGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, method := range skinsMethods {
+			if r.Method == method {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
+		w.Header().Set("Allow", strings.Join(skinsMethods, ", "))
+		s.writeError(w, r, newError(CodeMethodNotAllowed,
+			"the Nebula Skins API does not use "+r.Method, nil))
+	})
 }
 
 // skinsTarget is the service this server publishes, when it has one.
@@ -84,22 +131,21 @@ func (s *Server) skinsTarget() (*url.URL, bool) {
 }
 
 // handleSkinsNotConfigured answers the prefix on an instance that does not
-// publish the API.
+// publish the service. The sentence is for a player's window: an operator
+// reads the cause in the log, and this server's environment is not a client's
+// business.
 func (s *Server) handleSkinsNotConfigured(w http.ResponseWriter, r *http.Request) {
 	s.writeError(w, r, newError(CodeSkinsNotConfigured,
-		"the Nebula Skins API is not placed behind this server: set SKINS_URL to the service's own "+
-			"address (for example http://127.0.0.1:39082)", nil))
+		"the Nebula Skins API is not available on this instance", nil))
 }
 
 // handleSkinsPrefix answers the prefix itself. Every real route belongs to the
 // service (/healthz, /v1/...), so a request for the prefix alone is answered
-// here with what this server knows, and not passed on to a path the service
-// does not serve.
+// here with the route's own name and nothing else: no service address, and no
+// word about this instance's configuration.
 func (s *Server) handleSkinsPrefix(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name":       "Nebula Skins",
-		"prefix":     SkinsPrefix,
-		"url":        s.cfg.SkinsPublicURL(),
-		"configured": s.cfg.hasSkins(),
+		"name":   "Nebula Skins",
+		"prefix": SkinsPrefix,
 	})
 }
