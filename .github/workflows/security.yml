@@ -1,0 +1,76 @@
+name: Security
+
+# Two scanners on the repository that holds the deployed service, its token and
+# its database. They run here because this is the only place they can run at
+# all: there is no shell on the machine the change was written on, and these
+# two actions are the tools themselves, so their answer is a check on this
+# commit rather than a claim in a report.
+#
+# gitleaks reads the **whole** history (fetch-depth: 0), not the last commit:
+# a secret that was deleted from a file is still in the history, and that is
+# exactly what this job is for. Its answer names the rule, the file and the
+# commit; a finding is a failed check, and nothing is rewritten or revoked
+# here.
+#
+# govulncheck reads the Go module graph — the transitive modules, not only
+# the ones named in go.mod — and reports the vulnerabilities the code
+# actually reaches. The GUI package at the root needs GTK to load, so the two
+# packages that matter for the service are asked for separately.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Every commit, not the tip: a removed secret is still there.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.22"
+
+      # The scanner needs the module graph, and this repository carries no
+      # go.sum: the same resolution the `test` job does.
+      - name: Resolve modules
+        run: go mod tidy
+
+      - name: The installer, the server and their dependencies
+        uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1
+        with:
+          go-version-input: "1.22"
+          go-package: ./internal/...
+          check-latest: false
+
+      - name: The Skins API and its dependencies
+        uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1
+        with:
+          go-version-input: "1.22"
+          go-package: ./skins/...
+          check-latest: false
