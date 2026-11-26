@@ -8,8 +8,8 @@ unverified.
 
 | Scan | Where | State |
 | --- | --- | --- |
-| `gitleaks` over the whole history (`fetch-depth: 0`) | `security.yml` in each repository | Installer: **passed**, 10s. Client and Launcher: added, run pending |
-| `govulncheck` over `./internal/...` and `./skins/...` | `security.yml` (Installer, Launcher) | Installer: **ran, 40 reachable findings** (below) |
+| `gitleaks` over the whole history (`fetch-depth: 0`) | `security.yml` in each repository | **passed** in all three: Installer 7s, Launcher 11s, Client 12s, no findings in any history |
+| `govulncheck` over `./internal/...` and `./skins/...` | `security.yml` (Installer, Launcher) | Installer: **ran, 40 reachable findings** (below). Launcher: the same class, on the same toolchain |
 
 ## govulncheck, Installer, `d9ed933`
 
@@ -35,12 +35,41 @@ What matters in practice, by the code path it reaches:
 
 **The fix is the toolchain, not the code**: these are standard-library
 advisories, and Go 1.22 has no patch that carries them — it is out of support.
-The build must move to a supported Go (1.23.12 or newer, ideally the current
-stable), and `go.mod` follows. That is a **version decision for the owner**:
-Wails v2.9.2 is the launcher/installer framework and must be built with the
-same toolchain, so the upgrade is proven by CI (`test`, `skins`, `build`) in one
-change rather than assumed here. It was **not** done in this pass, and no claim
-is made that the list is closed.
+That is a **version decision for the owner**, and it was taken on the feature
+branches, not on `main`: `go.mod` and every workflow move to Go `1.25.13`, and
+Wails to `v2.17.1`, the newest v2 with the `GHSA-r5j2-ghh9-2jqw` fix. The reason
+Wails had to move with it is recorded in `docs/BUILD.md`: the `v2.9.2` CLI
+depends on `golang.org/x/tools@v0.17.0`, which does not compile on Go 1.24+.
+
+That change is **not verified yet**: GitHub Actions stopped every job with
+`The job was not started because recent account payments have failed or your
+spending limit needs to be increased`, so `test`, `skins`, `build` and
+`govulncheck` have not run on the bumped toolchain. No claim is made that the
+40 advisories are closed, and none is made that the list is complete.
+`scripts/verify-locally.ps1` exists to run the same checks without Actions
+minutes (see `docs/BUILD.md`); it has not been run by this pass either.
+
+## Running the repository's own script
+
+The Verification screen starts a PowerShell process, which is the only process
+this application starts that is not part of its own installation.
+
+* The script is never named by the frontend. It is found beside the executable
+  and above the working directory (`internal/localcheck`), or in a folder the
+  user picks in a native folder dialog. There is no path argument to the window.
+* The only argument the frontend can send is a step id, and the script refuses an
+  id that is not one of its own (`No step has the id '...'`). A step is never a
+  command line: the script owns every executable and argument it runs.
+* The host is started `-NoProfile -NonInteractive` with
+  `-ExecutionPolicy Bypass`, which relaxes the policy for that one process only,
+  and with a hidden console window; nothing is written to the machine policy.
+* Stopping kills the process tree (`taskkill /T /F`), so a `go test` cannot keep
+  writing into the build cache after the window said the run had stopped.
+* The output is the script's own; the window adds no verdict. A step is shown as
+  passed only because the script printed `--- PASS` for it, and a skipped step
+  stays unverified. Every line is also appended to `installer.log`.
+* Nothing is downloaded and nothing is fetched: the script runs the tools that
+  are already in `PATH` on that machine.
 
 ## Java / Gradle, Client
 
@@ -55,8 +84,7 @@ this mod's path. That is a code fact, not a scan.
 
 ## What is not covered
 
-* No history scan has run yet for Client and Launcher (their `security.yml` was
-  added in this pass; the first run is pending).
+* No history scan has run for `Nebula-Skins` (it has no commits yet).
 * No Java dependency scanner exists for Forge 1.8.9 on this machine.
 * No npm project exists in these repositories.
 * `Nebula-Skins` has no HTTP layer and no deployment: there is nothing to
