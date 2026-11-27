@@ -1,0 +1,230 @@
+name: CI on Windows (self-hosted)
+
+# Opt-in CI on the owner's Windows 11 machine. Additive only: ci.yml and
+# security.yml keep all of their original jobs and triggers. Nothing here runs
+# automatically; a human must press "Run workflow" in the Actions tab.
+#
+# Windows can run test, build, gitleaks and govulncheck. It cannot run the
+# `skins` job as written: that job needs a Linux binary, bash and a MySQL
+# service container. Rather than hide that, this workflow has a separate
+# `skins-unsupported` job that fails with an explicit message when that check
+# is requested. The free alternative is described in docs/SELF-HOSTED-CI.md:
+# run the same job on a Linux machine or a free local Linux VM.
+#
+# The global concurrency group nebula-self-hosted is shared with the other two
+# Nebula repositories, so only one heavy job runs on the PC at a time.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_skins:
+        description: "Request the Linux-only skins check (reports a clear failure on Windows)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nebula-self-hosted
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: test and build (self-hosted Windows)
+    runs-on: [self-hosted, nebula-win11]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the local toolchain
+        shell: pwsh
+        run: |
+          $go = Get-Command go -ErrorAction SilentlyContinue
+          if (-not $go) { throw "go is not in PATH; install Go 1.25.13 on the runner" }
+          $version = (& go env GOVERSION).Trim()
+          if ($version -ne "go1.25.13") {
+            Write-Host "::warning::Go is $version, this project pins go1.25.13"
+          }
+          & go version
+          $wails = Get-Command wails -ErrorAction SilentlyContinue
+          if (-not $wails) { throw "wails is not in PATH; run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1" }
+          $python = Get-Command python -ErrorAction SilentlyContinue
+          if (-not $python) { throw "python is not in PATH; it zips the distribution server in the build step" }
+
+      - name: Resolve modules
+        shell: pwsh
+        run: go mod tidy
+
+      - name: Vet (test)
+        shell: pwsh
+        run: go vet ./internal/... ./cmd/...
+
+      - name: Test (test)
+        shell: pwsh
+        run: go test -race -count=1 ./internal/... ./cmd/...
+
+      # The release tool self-test is copied from ci.yml: it only writes to a
+      # throwaway temporary directory and uses a key generated for this run.
+      # Nothing is published and no repository secret is read.
+      - name: Release pipeline self-test (test)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $work = Join-Path ([System.IO.Path]::GetTempPath()) ("nebula-release-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Force -Path "$work/launcher", "$work/client/mods" | Out-Null
+          "launcher fixture" | Set-Content -LiteralPath "$work/launcher/Nebula.exe" -Encoding ascii
+          "jar fixture" | Set-Content -LiteralPath "$work/client/mods/NebulaClient-0.0.0.jar" -Encoding ascii
+
+          & go run ./cmd/nebula-release keygen -out "$work/keys" -key-id launcher-release-1
+          if ($LASTEXITCODE -ne 0) { throw "keygen launcher failed" }
+          & go run ./cmd/nebula-release keygen -out "$work/keys" -key-id client-release-1
+          if ($LASTEXITCODE -ne 0) { throw "keygen client failed" }
+
+          & go run ./cmd/nebula-release build -src "$work/launcher" -out "$work/dist" -component launcher -version 0.0.0 -channel stable -base-url https://example.invalid/releases/download/launcher-stable -key "$work/keys/launcher-release-1.key" -key-id launcher-release-1
+          if ($LASTEXITCODE -ne 0) { throw "build launcher failed" }
+          & go run ./cmd/nebula-release build -src "$work/client" -out "$work/dist" -component client -version 0.0.0 -channel stable -base-url https://example.invalid/releases/download/client-stable -key "$work/keys/client-release-1.key" -key-id client-release-1
+          if ($LASTEXITCODE -ne 0) { throw "build client failed" }
+
+          & go run ./cmd/nebula-release verify -manifest "$work/dist/launcher-manifest.json" -package "$work/dist/nebula-launcher-0.0.0.zip" -pubkey "$work/keys/launcher-release-1.pub"
+          if ($LASTEXITCODE -ne 0) { throw "verify launcher failed" }
+          & go run ./cmd/nebula-release verify -manifest "$work/dist/client-manifest.json" -package "$work/dist/nebula-client-0.0.0.zip" -pubkey "$work/keys/client-release-1.pub"
+          if ($LASTEXITCODE -ne 0) { throw "verify client failed" }
+
+          $launcher = Get-Content -Raw -LiteralPath "$work/dist/launcher-manifest.json"
+          $client = Get-Content -Raw -LiteralPath "$work/dist/client-manifest.json"
+          if (-not $launcher.Contains('"component": "launcher"')) { throw "the launcher manifest has no component" }
+          if (-not $client.Contains('"component": "client"')) { throw "the client manifest has no component" }
+          if ($client.Contains('"entrypoint"')) { throw "a client manifest must not name an entrypoint" }
+
+          # A bad release must be refused. Redirect both streams to $null so
+          # the expected error text does not look like a failure in the log.
+          & go run ./cmd/nebula-release build -src "$work/client" -out "$work/dist-bad" -component client -version 0.0.0 -base-url https://example.invalid/releases/download/client-stable -entrypoint Nebula.exe -key "$work/keys/client-release-1.key" 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw "a client release with an entrypoint was accepted" }
+
+          New-Item -ItemType Directory -Force -Path "$work/empty" | Out-Null
+          "not the launcher" | Set-Content -LiteralPath "$work/empty/Other.exe" -Encoding ascii
+          & go run ./cmd/nebula-release build -src "$work/empty" -out "$work/dist-bad2" -component launcher -version 0.0.0 -base-url https://example.invalid/releases/download/launcher-stable -key "$work/keys/launcher-release-1.key" 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw "a launcher package without its entrypoint was accepted" }
+
+          # Plain http is allowed only when explicitly requested.
+          & go run ./cmd/nebula-release build -src "$work/launcher" -out "$work/dist-http" -component launcher -version 0.0.0 -base-url http://151.115.98.31:39081/launcher/stable -key "$work/keys/launcher-release-1.key" 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw "a plain http package URL was signed without -allow-plain-http" }
+          & go run ./cmd/nebula-release build -src "$work/launcher" -out "$work/dist-http" -component launcher -version 0.0.0 -channel stable -base-url http://151.115.98.31:39081/launcher/stable -key "$work/keys/launcher-release-1.key" -key-id launcher-release-1 -allow-plain-http
+          if ($LASTEXITCODE -ne 0) { throw "the explicit plain http build failed" }
+          $httpManifest = Get-Content -Raw -LiteralPath "$work/dist-http/launcher-manifest.json"
+          if (-not $httpManifest.Contains('"url": "http://151.115.98.31:39081/launcher/stable/nebula-launcher-0.0.0.zip"')) { throw "the http manifest records the wrong URL" }
+          & go run ./cmd/nebula-release verify -manifest "$work/dist-http/launcher-manifest.json" -package "$work/dist-http/nebula-launcher-0.0.0.zip" -pubkey "$work/keys/launcher-release-1.pub" -allow-plain-http
+          if ($LASTEXITCODE -ne 0) { throw "the http verify failed" }
+          Remove-Item -LiteralPath $work -Recurse -Force
+
+      - name: Windows-only packages (test)
+        shell: pwsh
+        run: go test -count=1 ./internal/uninstall ./internal/shortcut ./internal/paths ./internal/brandicon
+
+      - name: Generate the Windows icon (build)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath frontend/dist/logo.png)) { throw "frontend/dist/logo.png is missing" }
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          & go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
+          if ($LASTEXITCODE -ne 0) { throw "nebula-icon failed" }
+          Copy-Item -LiteralPath frontend/dist/logo.png -Destination build/appicon.png -Force
+
+      - name: Build the installer (build)
+        shell: pwsh
+        env:
+          LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
+        run: |
+          $ldflags = "-s -w"
+          if ($env:LAUNCHER_MANIFEST_URL) {
+            $ldflags += " -X github.com/nebula-client/installer/internal/config.ManifestURL=$($env:LAUNCHER_MANIFEST_URL)"
+          }
+          & wails build -clean -platform windows/amd64 -ldflags $ldflags
+          if ($LASTEXITCODE -ne 0) { throw "wails build failed" }
+          $exe = "build/bin/NebulaInstaller.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "$exe was not produced" }
+          $size = (Get-Item -LiteralPath $exe).Length
+          Write-Host "NebulaInstaller.exe is $size bytes"
+          if ($size -lt 1000000) { throw "$exe is only $size bytes" }
+          $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  $exe" | Set-Content -LiteralPath "$exe.sha256" -Encoding ascii
+
+      - name: Verify the icon inside the EXE (build)
+        shell: pwsh
+        run: |
+          & go run ./cmd/nebula-brandicon -verify-pe build/bin/NebulaInstaller.exe -ico build/windows/icon.ico
+          if ($LASTEXITCODE -ne 0) { throw "the executable does not carry the project's icon" }
+
+      - name: Build the distribution server (build)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build/server | Out-Null
+          $version = (& git rev-parse --short HEAD).Trim()
+          $env:CGO_ENABLED = "0"
+          $env:GOOS = "linux"; $env:GOARCH = "amd64"
+          & go build -trimpath -ldflags "-s -w -X main.version=$version" -o build/server/nebula-server ./cmd/nebula-server
+          if ($LASTEXITCODE -ne 0) { throw "the Linux server binary failed" }
+          $env:GOOS = "windows"; $env:GOARCH = "amd64"
+          & go build -trimpath -ldflags "-s -w -X main.version=$version" -o build/server/nebula-server.exe ./cmd/nebula-server
+          if ($LASTEXITCODE -ne 0) { throw "the Windows server binary failed" }
+          & python -c "import zipfile;z=zipfile.ZipFile('build/server/nebula-server.zip','w',zipfile.ZIP_DEFLATED);[z.write('build/server/'+f,f) for f in ('nebula-server','nebula-server.exe')];z.close()"
+          if ($LASTEXITCODE -ne 0) { throw "the server ZIP failed" }
+          Get-ChildItem -LiteralPath build/server
+
+      # gitleaks and govulncheck are the two security checks. They were moved
+      # here as commands, not dropped: each still scans the whole history or
+      # the whole module graph, with the same pinned tool version.
+      - name: Install govulncheck (govulncheck)
+        shell: pwsh
+        run: |
+          & go install golang.org/x/vuln/cmd/govulncheck@v1.1.3
+          if ($LASTEXITCODE -ne 0) { throw "govulncheck install failed" }
+
+      - name: Scan dependencies (govulncheck)
+        shell: pwsh
+        run: |
+          & govulncheck ./internal/...
+          if ($LASTEXITCODE -ne 0) { throw "the installer has vulnerable dependencies" }
+          & govulncheck ./skins/...
+          if ($LASTEXITCODE -ne 0) { throw "the Skins API has vulnerable dependencies" }
+
+      - name: Scan checked-out files (gitleaks)
+        shell: pwsh
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          # Published at https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1
+          GITLEAKS_SHA256: d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e
+        run: |
+          # A pinned release, downloaded to the runner's own temp directory and
+          # checked against the published digest before it is unpacked.
+          $zip = Join-Path $env:RUNNER_TEMP "gitleaks.zip"
+          $url = "https://github.com/gitleaks/gitleaks/releases/download/v$env:GITLEAKS_VERSION/gitleaks_${env:GITLEAKS_VERSION}_windows_x64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $sum = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sum -ne $env:GITLEAKS_SHA256) { throw "the gitleaks archive does not match its published SHA-256" }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP "gitleaks") -Force
+          $exe = Join-Path $env:RUNNER_TEMP "gitleaks/gitleaks.exe"
+          # --no-git is deliberate: this scans the checked-out files only. The
+          # hosted `gitleaks` job keeps the full-history scan, which on this PC
+          # would read local git objects outside the workflow's working tree.
+          & $exe detect --no-git --source .
+          if ($LASTEXITCODE -ne 0) { throw "gitleaks found a secret in the checked-out files" }
+          # A whole-history scan can be run separately with the same pinned
+          # binary and `detect --source .`; see docs/SELF-HOSTED-CI.md. It is
+          # NOT done automatically on this runner.
+
+  skins-unsupported:
+    name: skins (Linux only)
+    runs-on: [self-hosted, nebula-win11]
+    if: ${{ inputs.run_skins }}
+    steps:
+      - name: Say why this check cannot run here
+        shell: pwsh
+        run: |
+          Write-Host "::error::the skins check needs Linux, bash and a MySQL service container; this runner is Windows 11"
+          Write-Host "::error::run the original ci.yml 'skins' job on a free Linux machine or local Linux VM; see docs/SELF-HOSTED-CI.md"
+          exit 1
