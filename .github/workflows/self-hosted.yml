@@ -1,191 +1,211 @@
 name: Nebula CI on Windows (self-hosted)
 
-# Free, opt-in CI on the owner's Windows 11 machine.
+# Free CI on the owner's own Windows 11 x64 machine: no GitHub-hosted minutes,
+# no Docker, no WSL2, no virtual machine.
 #
-# Corrections over the earlier draft:
+# Three facts decide the shape of this file. All three were checked, and the
+# first two were got wrong by the first draft of this workflow:
 #
-# 1. GitHub concurrency groups are scoped to ONE repository. The same group
-#    name in three repositories does not serialize them. The real lock is a
-#    named Windows Mutex acquired by a local PowerShell script, and this is
-#    the ONLY workflow a human dispatches.
+# 1. `concurrency` groups are scoped to ONE repository. The same group name in
+#    three repositories serializes nothing. The serialization that is real is a
+#    named Windows Mutex (`Global\NebulaSelfHostedCI`) held by a background
+#    process: the kernel object belongs to the machine, not to a repository, and
+#    Windows releases it when its owning process dies. Every Nebula repository's
+#    workflow takes that same Mutex, so at most one heavy build runs on the
+#    machine whichever repository was dispatched. The mutex is a backstop, not a
+#    queue: one self-hosted runner also runs one job at a time.
 #
-# 2. workflow_dispatch requires its workflow file on the DEFAULT branch. This
-#    PR is infrastructure-only: it has no product-code change and does not
-#    depend on any cosmetics PR. It needs to be merged before the Run workflow
-#    button appears; no cosmetic change is merged with it.
+# 2. The three Nebula repositories are private, and a token scoped to this
+#    repository cannot check the other two out — `actions/checkout` against them
+#    would answer 404. A personal access token would fix that and is exactly what
+#    must not be stored, so each repository tests itself and only itself. That is
+#    also why the two lock scripts exist in all three repositories.
 #
-# The job checks out all three repositories as siblings, so one job holds the
-# Mutex while every check runs sequentially. No other repository has a
-# self-hosted trigger in this proposal, so no independent build can bypass it.
-
+# 3. `workflow_dispatch` is only offered for a workflow that exists on the
+#    DEFAULT branch. The `push` trigger on `ci/**` below is what makes this file
+#    runnable before anything is merged: GitHub reads the workflow from the
+#    branch that was pushed, so pushing this branch is enough.
+#
+# What this workflow does NOT do: call a release workflow, publish anything,
+# deploy, read a release secret, or run a pull request's code. It has no
+# `pull_request` and no `pull_request_target` trigger on purpose: a self-hosted
+# runner must never execute code from a fork.
 on:
   workflow_dispatch:
     inputs:
-      target:
+      checks:
         description: "Which checks to run"
         required: true
         type: choice
         default: all
         options:
           - all
-          - installer
-          - launcher
-          - client
+          - test
+          - build
+          - security
+          - skins
+  push:
+    branches: ["ci/**"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: nebula-ci-orchestrator
+  group: ci-${{ github.repository }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  local-builds:
-    name: Serialized local builds
-    # One runner, one job, one machine-wide lock: at most one heavy build.
+  windows:
+    name: Installer on Windows
     runs-on: [self-hosted, nebula-win11]
-    timeout-minutes: 240
+    # The lock below is held for 240 minutes, so the job must end inside that
+    # window: a lock that expires under a running build is the one way this
+    # serialization could fail.
+    timeout-minutes: 210
+    env:
+      CHECKS: ${{ github.event_name == 'push' && 'all' || inputs.checks }}
     steps:
-      - name: Acquire the machine-wide lock
-        shell: pwsh
-        run: |
-          $script = Join-Path ${{ github.workspace }} '.github/scripts/nebula-ci-lock.ps1'
-          # 150 minutes: longer than any one build, shorter than this job's
-          # 240-minute ceiling. Windows releases the Mutex if this job dies.
-          & $script -Action acquire -Seconds 9000
-          if ($LASTEXITCODE -ne 0) { throw 'another Nebula CI build holds the machine lock' }
-
-      - name: Verify the checkouts
-        shell: pwsh
-        run: |
-          $root = Join-Path (Get-Location) 'nebula-ci'
-          foreach ($repo in @('Nebula-Installer','Nebula-Launcher','Nebula-Client')) {
-            $path = Join-Path $root $repo
-            if (-not (Test-Path -LiteralPath (Join-Path $path '.git'))) {
-              throw "$repo was not checked out at $path"
-            }
-          }
-          Write-Host "all three repositories are in $root"      - name: Check out Installer
+      - name: Check out this repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          # The history scan below needs every commit, and the job never pushes.
+          fetch-depth: 0
           persist-credentials: false
-          path: nebula-ci/Nebula-Installer
 
-      - name: Check out Launcher
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: artem205455/Nebula-Launcher
-          ref: main
-          persist-credentials: false
-          path: nebula-ci/Nebula-Launcher
-
-      - name: Check out Client
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: artem205455/Nebula-Client
-          ref: main
-          persist-credentials: false
-          path: nebula-ci/Nebula-Client
-
-      - name: Verify the checkouts
+      - name: Acquire the machine-wide build lock
         shell: pwsh
-        run: |
-          $root = Join-Path (Get-Location) 'nebula-ci'
-          foreach ($repo in @('Nebula-Installer','Nebula-Launcher','Nebula-Client')) {
-            $path = Join-Path $root $repo
-            if (-not (Test-Path -LiteralPath (Join-Path $path '.git'))) {
-              throw "$repo was not checked out at $path"
-            }
-          }
-          Write-Host "all three repositories are in $root"
+        run: ./.github/scripts/nebula-ci-lock.ps1 -Action acquire -Seconds 14400 -WaitSeconds 60
 
-      - name: Check the local toolchain
+      - name: Check the toolchain
         shell: pwsh
-        run: |
-          $go = Get-Command go -ErrorAction SilentlyContinue
-          if (-not $go) { throw 'go is not in PATH; install Go 1.25.13' }
-          & go version
-          $wails = Get-Command wails -ErrorAction SilentlyContinue
-          if (-not $wails) { throw 'wails is not in PATH; run go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1' }
-          $java = Get-Command java -ErrorAction SilentlyContinue
-          if (-not $java) { throw 'java is not in PATH; install Temurin JDK 8' }
-          & java -version
-          $gradle = Get-Command gradle -ErrorAction SilentlyContinue
-          if (-not $gradle) { throw 'gradle is not in PATH; install Gradle 2.14.1' }
-          & gradle --version
-
-      # The checks below repeat the assertions of the existing hosted jobs.
-      # The Linux-only `skins` job is NOT silently replaced: it is named and
-      # handled explicitly in the guide.
-      - name: Installer test and build
-        if: ${{ inputs.target == 'all' || inputs.target == 'installer' }}
-        shell: pwsh
-        working-directory: nebula-ci/Nebula-Installer
         run: |
           $ErrorActionPreference = 'Stop'
-          & go mod tidy
-          & go vet ./internal/... ./cmd/...
-          if ($LASTEXITCODE -ne 0) { throw 'installer vet failed' }
-          & go test -race -count=1 ./internal/... ./cmd/...
-          if ($LASTEXITCODE -ne 0) { throw 'installer tests failed' }
-          & go test -count=1 ./internal/uninstall ./internal/shortcut ./internal/paths ./internal/brandicon
-          if ($LASTEXITCODE -ne 0) { throw 'installer Windows-only tests failed' }
-          & go install golang.org/x/vuln/cmd/govulncheck@v1.1.3
-          if ($LASTEXITCODE -ne 0) { throw 'govulncheck install failed' }
-          & govulncheck ./internal/...
-          if ($LASTEXITCODE -ne 0) { throw 'installer dependencies are vulnerable' }
-          & govulncheck ./skins/...
-          if ($LASTEXITCODE -ne 0) { throw 'skins dependencies are vulnerable' }
-          # The Wails project cannot be built with plain `go build`: the
-          # entry point needs the app's generated bindings and WebView2.
-          & wails build -clean -platform windows/amd64
-          if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
+          $missing = @()
+          foreach ($tool in @('go', 'wails', 'git')) {
+            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { $missing += $tool }
+          }
+          if ($missing.Count -gt 0) {
+            throw ("not on PATH: " + ($missing -join ', ') + " — see docs/SELF-HOSTED-CI.md")
+          }
+          go version
+          wails version
+          # go.mod states the Go and Wails versions this repository is built
+          # with; printing both makes a mismatch visible in the log.
+          Get-Content go.mod | Select-String -Pattern '^go |wails/v2' | ForEach-Object { $_.Line.Trim() }
+
+      - name: Resolve modules and fail on a changed go.mod
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go mod tidy
+          if ($LASTEXITCODE -ne 0) { throw 'go mod tidy failed' }
+          git diff --exit-code -- go.mod go.sum
+          if ($LASTEXITCODE -ne 0) { throw 'go mod tidy changed go.mod or go.sum; commit the result' }
+
+      - name: Vet
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go vet ./internal/... ./cmd/...
+          if ($LASTEXITCODE -ne 0) { throw 'go vet failed' }
+
+      - name: Test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CHECKS -ne 'all' -and $env:CHECKS -ne 'test' -and $env:CHECKS -ne 'build') {
+            Write-Host "skipped: $env:CHECKS"; exit 0
+          }
+          go test -count=1 ./internal/... ./cmd/...
+          if ($LASTEXITCODE -ne 0) { throw 'go test failed' }
+          # The Windows-only packages: the registry entry, the .lnk files, the
+          # disk probe and the PE resource reader actually run here.
+          go test -count=1 ./internal/uninstall ./internal/shortcut ./internal/paths ./internal/brandicon
+          if ($LASTEXITCODE -ne 0) { throw 'the Windows-only tests failed' }
+
+      - name: Race detector
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CHECKS -ne 'all' -and $env:CHECKS -ne 'test') {
+            Write-Host "skipped: $env:CHECKS"; exit 0
+          }
+          # Go's race detector on windows/amd64 needs cgo, and cgo on Windows
+          # needs gcc (mingw-w64) — MSVC is not supported by Go for this. The
+          # check is NOT skipped when the compiler is missing: a silent skip is
+          # how a report ends up claiming a check that never ran.
+          if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
+            Write-Host "::error::the race detector needs gcc: install mingw-w64 (winget install -e --id MSYS2.MSYS2, then pacman -S mingw-w64-x86_64-gcc) and put it on PATH. See docs/SELF-HOSTED-CI.md."
+            exit 1
+          }
+          $env:CGO_ENABLED = '1'
+          go test -race -count=1 ./internal/... ./cmd/...
+          if ($LASTEXITCODE -ne 0) { throw 'go test -race failed' }
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CHECKS -ne 'all' -and $env:CHECKS -ne 'build') {
+            Write-Host "skipped: $env:CHECKS"; exit 0
+          }
+          wails build -clean -platform windows/amd64
+          if ($LASTEXITCODE -ne 0) { throw 'wails build failed' }
           $exe = 'build/bin/NebulaInstaller.exe'
           if (-not (Test-Path -LiteralPath $exe)) { throw "$exe was not produced" }
           $size = (Get-Item -LiteralPath $exe).Length
-          if ($size -lt 1000000) { throw "$exe is only $size bytes" }
+          Write-Host "$exe is $size bytes"
+          if ($size -lt 1000000) { throw "$exe is only $size bytes; that is not the installer" }
           $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$sha  $exe" | Set-Content -LiteralPath "$exe.sha256" -Encoding ascii
+          Get-Content "$exe.sha256"
+          # The ICON must be the Nebula mark inside the executable, not the
+          # framework's default: only the pixels can tell them apart.
+          go run ./cmd/nebula-brandicon -verify-pe $exe -ico build/windows/icon.ico
+          if ($LASTEXITCODE -ne 0) { throw 'the executable does not carry the Nebula icon' }
 
-      - name: Launcher test and build
-        if: ${{ inputs.target == 'all' || inputs.target == 'launcher' }}
+      - name: Known vulnerabilities in the dependencies
         shell: pwsh
-        working-directory: nebula-ci/Nebula-Launcher
         run: |
           $ErrorActionPreference = 'Stop'
-          & go mod tidy
-          & go vet ./internal/...
-          if ($LASTEXITCODE -ne 0) { throw 'launcher vet failed' }
-          & go test -race -count=1 ./internal/...
-          if ($LASTEXITCODE -ne 0) { throw 'launcher tests failed' }
-          & wails build -clean -platform windows/amd64
-          if ($LASTEXITCODE -ne 0) { throw 'launcher build failed' }
-          $exe = 'build/bin/Nebula.exe'
-          if (-not (Test-Path -LiteralPath $exe)) { throw "$exe was not produced" }
-          $size = (Get-Item -LiteralPath $exe).Length
-          if ($size -lt 1000000) { throw "$exe is only $size bytes" }
-          & go install golang.org/x/vuln/cmd/govulncheck@v1.1.3
-          if ($LASTEXITCODE -ne 0) { throw 'govulncheck install failed' }
-          & govulncheck ./internal/...
-          if ($LASTEXITCODE -ne 0) { throw 'launcher dependencies are vulnerable' }
+          if ($env:CHECKS -ne 'all' -and $env:CHECKS -ne 'security') {
+            Write-Host "skipped: $env:CHECKS"; exit 0
+          }
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+          if ($LASTEXITCODE -ne 0) { throw 'govulncheck reported a vulnerability' }
 
-      - name: Client test and build
-        if: ${{ inputs.target == 'all' || inputs.target == 'client' }}
+      - name: Secrets in the tree and in the history
         shell: pwsh
-        working-directory: nebula-ci/Nebula-Client
-        env:
-          GRADLE_OPTS: '-Xmx1536m'
         run: |
           $ErrorActionPreference = 'Stop'
-          & gradle build --no-daemon --console=plain
-          if ($LASTEXITCODE -ne 0) { throw 'client build failed' }
-          & gradle nebulaVerify nebulaCosmeticsCheck nebulaClientPackage nebulaVerifyClientPackage --no-daemon --console=plain
-          if ($LASTEXITCODE -ne 0) { throw 'client verification failed' }
+          if ($env:CHECKS -ne 'all' -and $env:CHECKS -ne 'security') {
+            Write-Host "skipped: $env:CHECKS"; exit 0
+          }
+          # Pinned, and run through `go run` so no binary of unknown origin is
+          # unpacked on this machine. Findings are redacted from the log.
+          go run github.com/zricethezav/gitleaks/v8@v8.30.1 dir . --no-banner --redact
+          if ($LASTEXITCODE -ne 0) { throw 'gitleaks found a secret in the tree' }
+          go run github.com/zricethezav/gitleaks/v8@v8.30.1 git . --no-banner --redact
+          if ($LASTEXITCODE -ne 0) { throw 'gitleaks found a secret in the history' }
 
-      - name: Release the machine-wide lock
+      - name: Release the machine-wide build lock
         if: ${{ always() }}
         shell: pwsh
+        run: ./.github/scripts/nebula-ci-lock.ps1 -Action release
+
+  # The `skins` job needs a Linux runner with a MySQL service container and a
+  # Linux binary. It is NOT deleted and NOT replaced: it stays in `ci.yml`
+  # exactly as it is. This job exists so that asking for it here produces a
+  # failure that says why, instead of a green run in which it silently did not
+  # happen.
+  skins-needs-linux:
+    name: skins (needs Linux and MySQL — not available on Windows)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.checks == 'skins' }}
+    runs-on: [self-hosted, nebula-win11]
+    timeout-minutes: 5
+    steps:
+      - name: Refuse to pretend the check ran
+        shell: pwsh
         run: |
-          $script = Join-Path ${{ github.workspace }} '.github/scripts/nebula-ci-lock.ps1'
-          & $script -Action release
-          if ($LASTEXITCODE -ne 0) { Write-Host '::warning::the lock worker was already gone' }
+          Write-Host "::error::the skins check runs a Linux binary against a MySQL service container (see ci.yml); Windows cannot run it. Use a free Linux host with Docker, or GitHub-hosted minutes, and do not treat this run as a skins pass."
+          exit 1
