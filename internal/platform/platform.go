@@ -31,6 +31,13 @@ func Supported() error {
 	return Check(runtime.GOOS, runtime.GOARCH)
 }
 
+// SupportedSummary is the one sentence that names every supported Windows
+// release. The refusal below and the installation routine both use it, so the
+// product cannot tell a person one thing in a message and another in the record.
+func SupportedSummary() string {
+	return Windows10 + " and " + Windows11
+}
+
 // Check is Supported with the platform passed in, so the policy is testable on
 // any machine.
 func Check(goos, goarch string) error {
@@ -41,8 +48,8 @@ func Check(goos, goarch string) error {
 		return nil
 	}
 	return fmt.Errorf(
-		"Nebula supports %s and %s only; this executable is windows/%s. "+
+		"Nebula supports %s only; this executable is windows/%s. "+
 			"Windows 10 x86 (32-bit) is not supported: the installer and the launcher "+
 			"are Wails v2 applications, and Wails v2 has no windows/386 target",
-		Windows10, Windows11, goarch)
+		SupportedSummary(), goarch)
 }

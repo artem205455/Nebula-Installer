@@ -43,3 +43,18 @@ func TestThisBuildIsSupported(t *testing.T) {
 		t.Fatalf("this Windows build is not one the product supports: %v", err)
 	}
 }
+
+// TestSupportedSummaryNamesEveryRelease keeps a message from naming only one of
+// the two supported Windows releases: the installer used to say "Nebula runs on
+// Windows 11 x64" while the documentation named Windows 10 x64 as well.
+func TestSupportedSummaryNamesEveryRelease(t *testing.T) {
+	summary := SupportedSummary()
+	for _, want := range []string{Windows10, Windows11} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("SupportedSummary() = %q, want it to name %q", summary, want)
+		}
+	}
+	if err := Check("windows", "amd64"); err != nil {
+		t.Fatalf("windows/amd64 must be supported: %v", err)
+	}
+}

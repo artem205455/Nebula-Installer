@@ -332,7 +332,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 	if machine != pearch.MachineAMD64 {
 		return nil, fmt.Errorf("%w: the package holds a %s launcher, but Nebula runs on %s",
-			ErrArchitecture, pearch.Name(machine), platform.Windows11)
+			ErrArchitecture, pearch.Name(machine), platform.SupportedSummary())
 	}
 
 	// --- commit -------------------------------------------------------------
