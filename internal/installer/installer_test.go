@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"github.com/nebula-client/installer/internal/installer"
 	"github.com/nebula-client/installer/internal/manifest"
 	"github.com/nebula-client/installer/internal/pack"
+	"github.com/nebula-client/installer/internal/pearch"
 	"github.com/nebula-client/installer/internal/signing"
 	"github.com/nebula-client/installer/internal/verify"
 )
@@ -35,11 +37,27 @@ type release struct {
 	url    string
 }
 
+// peLauncher writes the smallest PE image the installer's architecture guard
+// accepts: a DOS header pointing at a COFF header whose machine is the one the
+// caller names. A text fixture cannot exercise that path honestly.
+func peLauncher(t *testing.T, machine uint16) []byte {
+	t.Helper()
+	data := make([]byte, 0x200)
+	copy(data, "MZ")
+	binary.LittleEndian.PutUint32(data[0x3c:0x40], 0x80)
+	copy(data[0x80:], "PE\x00\x00")
+	binary.LittleEndian.PutUint16(data[0x84:0x86], machine)
+	return data
+}
+
 func newRelease(t *testing.T) *release {
 	t.Helper()
 
 	payloadDir := t.TempDir()
-	mustWrite(t, filepath.Join(payloadDir, "Nebula.exe"), "launcher-binary")
+	if err := os.WriteFile(filepath.Join(payloadDir, config.DefaultEntrypoint),
+		peLauncher(t, pearch.MachineAMD64), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	mustWrite(t, filepath.Join(payloadDir, "mods", "nebula-hud.jar"), "jar-bytes")
 	mustWrite(t, filepath.Join(payloadDir, "config", "nebula.toml"), "enabled = true\n")
 
@@ -268,6 +286,48 @@ func TestPackageWithoutEntrypointIsRejected(t *testing.T) {
 	}
 }
 
+// TestA32BitLauncherIsRefusedBeforeInstall proves that a correctly signed
+// package cannot put a 32-bit launcher on disk: Wails v2 has no windows/386
+// target, so such a package could never start.
+func TestA32BitLauncherIsRefusedBeforeInstall(t *testing.T) {
+	rel := newRelease(t)
+	zipPath := filepath.Join(t.TempDir(), "i386.zip")
+	if err := os.WriteFile(zipPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	payloadDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(payloadDir, config.DefaultEntrypoint),
+		peLauncher(t, pearch.MachineI386), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := pack.Zip(context.Background(), pack.Options{
+		SourceDir: payloadDir, Output: zipPath,
+	})
+	if err != nil {
+		t.Fatalf("pack: %v", err)
+	}
+	rel.body, err = os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel.man.Package.Size = res.Size
+	rel.man.Package.SHA256 = res.SHA256
+	rel.sign(t)
+
+	target := filepath.Join(t.TempDir(), "client")
+	_, err = installer.Run(context.Background(), rel.options(target))
+	if !errors.Is(err, installer.ErrArchitecture) {
+		t.Fatalf("got %v, want ErrArchitecture", err)
+	}
+	if installer.Classify(err) != installer.CodeArchitecture {
+		t.Fatalf("Classify = %q", installer.Classify(err))
+	}
+	if _, statErr := os.Stat(filepath.Join(target, config.DefaultEntrypoint)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the refused launcher was still installed: %v", statErr)
+	}
+}
+
 func TestCancellationStopsTheInstall(t *testing.T) {
 	rel := newRelease(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -339,6 +399,7 @@ func TestClassify(t *testing.T) {
 		{installer.ErrSignature, installer.CodeSignature},
 		{installer.ErrIntegrity, installer.CodeIntegrity},
 		{installer.ErrManifest, installer.CodeManifest},
+		{installer.ErrArchitecture, installer.CodeArchitecture},
 		{installer.ErrTarget, installer.CodeTarget},
 		{os.ErrPermission, installer.CodePermission},
 		{installer.ErrDisk, installer.CodeDisk},
