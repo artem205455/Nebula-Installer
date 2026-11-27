@@ -82,11 +82,16 @@ It is not deleted and not replaced.
 
 | Tool | Version | Why exactly this |
 | --- | --- | --- |
-| Go | 1.22 or newer (what `go.mod` states) | `go.mod` says `go 1.22` |
-| Wails CLI | **v2.9.2** — `go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2` | `go.mod` pins `wails/v2 v2.9.2`; a newer CLI refuses a project pinned to an older library |
+| Go | 1.21 or newer installed; the branch's own `go.mod` decides the rest | with `GOTOOLCHAIN=auto` (the default) Go downloads the toolchain a branch asks for, so `main` (`go 1.22`) and the skins branch (`go 1.25.13`) both build without a version written down here |
+| Wails CLI | **whatever the branch's `go.mod` pins** — the workflow reads it and runs `go install …/cmd/wails@v<that>` | `main` pins v2.9.2 on Go 1.22; the skins branch pins v2.17.1 on Go 1.25.13. `wails build` refuses a CLI that does not match the library, so one hardcoded version is wrong for the other branch |
 | mingw-w64 `gcc` | any recent | `go test -race` needs cgo, and cgo on Windows needs gcc — MSVC does not work for this |
 | Git for Windows | any | `actions/checkout` uses it |
 | Temurin JDK 8 + Gradle 2.14.1 | 1.8.x and 2.14.1 | ForgeGradle 2.1 cannot run on anything newer |
+
+The first draft of this workflow hardcoded Go 1.25.13 and Wails v2.17.1. Those
+are the versions of the *skins* branch, not of `main`, and the second draft
+corrected them to `main`'s — which is just as wrong for the other branch. The
+version is therefore read at run time, and there is no constant left to drift.
 
 The earlier draft asked for Go 1.25.13 and Wails v2.17.1. Neither is what the
 repositories state, and a Wails CLI newer than the library in `go.mod` is
@@ -137,13 +142,9 @@ ends up claiming a check that never ran.
 
 ## Without a runner at all
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-locally.ps1
-```
+`scripts/verify-locally.ps1` already exists on the skins branch (`feature/skins-prefix`, PR #21). It supports `-Plan`, `-Only <id>` and prints `PASS`, `FAIL` and `SKIP` markers that `internal/localcheck` and the installer's Verification screen read.
 
-It runs the same commands in the current tree, prints `PASS`/`FAIL`/`SKIP` per
-check, never counts a `SKIP` as a pass, and exits non-zero if anything failed.
-It reads no secret and needs no GitHub account.
+This PR does **not** ship a second script at that path: an earlier version of it did, and two files claiming the same path would conflict on merge — and a second script would mean two lists of checks that can disagree. Until #21 is merged there is no script in this tree; the workflow above runs the same commands directly and does not depend on the script, and can be pushed to run them as soon as a runner is registered.
 
 ## What is still unverified
 
