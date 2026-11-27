@@ -22,15 +22,22 @@ name: Nebula CI on Windows (self-hosted)
 #    also why the two lock scripts exist in all three repositories.
 #
 # 3. `workflow_dispatch` is only offered for a workflow that exists on the
-#    DEFAULT branch. The `push` trigger on `ci/**` below is what makes this file
-#    runnable before anything is merged: GitHub reads the workflow from the
-#    branch that was pushed, so pushing this branch is enough.
+#    DEFAULT branch. This file therefore carries no automatic trigger while no
+#    runner exists: a `push` on ci/** would create a job that waits forever in
+#    the queue. Re-add the trigger, or dispatch after the merge, once a runner
+#    with the nebula-win11 label answers.
 #
 # What this workflow does NOT do: call a release workflow, publish anything,
 # deploy, read a release secret, or run a pull request's code. It has no
 # `pull_request` and no `pull_request_target` trigger on purpose: a self-hosted
 # runner must never execute code from a fork.
 on:
+  # Manual only. `push` on ci/** is deliberately absent: with no runner
+  # registered it created a job that sat in the queue and never started, which
+  # is exactly what must not be produced. Re-add it once a runner answers:
+  #
+  #   push:
+  #     branches: ["ci/**"]
   workflow_dispatch:
     inputs:
       checks:
@@ -44,8 +51,6 @@ on:
           - build
           - security
           - skins
-  push:
-    branches: ["ci/**"]
 
 permissions:
   contents: read

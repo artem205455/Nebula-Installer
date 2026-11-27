@@ -48,20 +48,11 @@ invocation.
 | Nebula-Launcher | `go vet`, `go test`, `go test -race`, Wails build, client-ID check, govulncheck, gitleaks | same |
 | Nebula-Client | `gradle build`, `checkBrandVersion`, `nebulaCosmeticsCheck`, `nebulaVerify`, package checks | same |
 
-## Running it before anything is merged
+## Running it
 
-`workflow_dispatch` is only offered for a workflow on the default branch, so
-each of these workflows also has:
+`workflow_dispatch` is only offered for a workflow on the default branch, so the Run workflow button appears after the infrastructure PR is merged.
 
-```yaml
-push:
-  branches: ["ci/**"]
-```
-
-GitHub reads the workflow from the branch that was pushed, which means pushing
-the `ci/` branch runs the checks without merging anything. After the
-infrastructure PR of a repository is merged, the Run workflow button works for
-any branch of that repository.
+There is no `push` trigger on purpose. It was there at first, and with no runner registered every push created a job that waited in the queue and never started. Nothing should produce a run that cannot begin, so the trigger is gone until a runner answers; the exact lines to put back are in the workflow's own comment.
 
 There is no `pull_request` and no `pull_request_target` trigger: a self-hosted
 runner must never execute code from a fork. Only the owner's own pushes start
