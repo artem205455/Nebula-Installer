@@ -22,8 +22,47 @@ jobs:
   test:
     name: test
     runs-on: [self-hosted, linux, x64]
+    env:
+      TMPDIR: ${{ runner.temp }}/nebula-tmp
+      GOTMPDIR: ${{ runner.temp }}/nebula-go-tmp
     steps:
       - uses: actions/checkout@v4
+
+      - name: Diagnose runner storage and prepare temporary space
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "===== Filesystem capacity ====="
+          df -hT
+          echo "===== Inode capacity ====="
+          df -i
+          echo "===== Relevant directory usage ====="
+          for path in /home/container /home/container/.nebula-runners /home/container/.tools /home/container/.cache /home/container/go /home/container/.gradle /tmp "$RUNNER_TEMP" "$GITHUB_WORKSPACE"; do
+            if [ -e "$path" ]; then du -xsh "$path" 2>/dev/null || true; fi
+          done
+          echo "===== Home directory breakdown ====="
+          du -x -h --max-depth=1 /home/container 2>/dev/null | sort -h | tail -n 25 || true
+          mkdir -p "$TMPDIR" "$GOTMPDIR"
+
+
+      - name: Start the local MySQL-compatible database
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v systemctl >/dev/null 2>&1; then
+            systemctl start mariadb 2>/dev/null || systemctl start mysql
+          else
+            service mariadb start 2>/dev/null || service mysql start
+          fi
+          mysqladmin ping --silent
+          mysql -uroot <<'SQL'
+          CREATE DATABASE IF NOT EXISTS nebula_skins_test;
+          CREATE USER IF NOT EXISTS 'nebula'@'127.0.0.1' IDENTIFIED BY 'nebula';
+          CREATE USER IF NOT EXISTS 'nebula'@'localhost' IDENTIFIED BY 'nebula';
+          GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'127.0.0.1';
+          GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'localhost';
+          FLUSH PRIVILEGES;
+          SQL
 
       - uses: actions/setup-go@v5
         with:
@@ -146,9 +185,14 @@ jobs:
   skins:
     name: skins
     runs-on: [self-hosted, linux, x64]
+    env:
+      TMPDIR: ${{ runner.temp }}/nebula-tmp
+      GOTMPDIR: ${{ runner.temp }}/nebula-go-tmp
+      SKINS_TEST_DSN: "nebula:nebula@tcp(127.0.0.1:3306)/nebula_skins_test?parseTime=true&loc=UTC"
+      SKINS_REQUIRE_DB: "1"
     services:
       mysql:
-        image: mysql:8.0
+        image: mariadb:11
         env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: nebula_skins_test
@@ -161,11 +205,25 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
-    env:
-      SKINS_TEST_DSN: "nebula:nebula@tcp(127.0.0.1:3306)/nebula_skins_test?parseTime=true&loc=UTC"
-      SKINS_REQUIRE_DB: "1"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Diagnose runner storage and prepare temporary space
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "===== Filesystem capacity ====="
+          df -hT
+          echo "===== Inode capacity ====="
+          df -i
+          echo "===== Relevant directory usage ====="
+          for path in /home/container /home/container/.nebula-runners /home/container/.tools /home/container/.cache /home/container/go /home/container/.gradle /tmp "$RUNNER_TEMP" "$GITHUB_WORKSPACE"; do
+            if [ -e "$path" ]; then du -xsh "$path" 2>/dev/null || true; fi
+          done
+          echo "===== Home directory breakdown ====="
+          du -x -h --max-depth=1 /home/container 2>/dev/null | sort -h | tail -n 25 || true
+          mkdir -p "$TMPDIR" "$GOTMPDIR"
+
 
       - uses: actions/setup-go@v5
         with:
@@ -232,16 +290,31 @@ jobs:
             exit 1
           fi
 
-  # Windows-only: `wails build -platform windows/amd64` produces a Windows PE,
-  # and this job hashes the icon inside that PE and exercises the Windows-only
-  # packages (registry, .lnk files, the disk probe). The runners registered for
-  # this repository carry the linux/x64 labels, so this job is the one that
-  # cannot move there; it is named here rather than switched silently.
   build:
     name: build
-    runs-on: windows-latest
+    runs-on: [self-hosted, linux, x64]
+    env:
+      TMPDIR: ${{ runner.temp }}/nebula-tmp
+      GOTMPDIR: ${{ runner.temp }}/nebula-go-tmp
     steps:
       - uses: actions/checkout@v4
+
+      - name: Diagnose runner storage and prepare temporary space
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "===== Filesystem capacity ====="
+          df -hT
+          echo "===== Inode capacity ====="
+          df -i
+          echo "===== Relevant directory usage ====="
+          for path in /home/container /home/container/.nebula-runners /home/container/.tools /home/container/.cache /home/container/go /home/container/.gradle /tmp "$RUNNER_TEMP" "$GITHUB_WORKSPACE"; do
+            if [ -e "$path" ]; then du -xsh "$path" 2>/dev/null || true; fi
+          done
+          echo "===== Home directory breakdown ====="
+          du -x -h --max-depth=1 /home/container 2>/dev/null | sort -h | tail -n 25 || true
+          mkdir -p "$TMPDIR" "$GOTMPDIR"
+
 
       - uses: actions/setup-go@v5
         with:
@@ -261,7 +334,7 @@ jobs:
       # the PE resource reader can actually run.
       - name: Test the Windows-only code
         shell: bash
-        run: go test -count=1 ./internal/uninstall ./internal/shortcut ./internal/paths ./internal/brandicon
+        run: GOOS=windows GOARCH=amd64 go test -exec wine -count=1 ./internal/uninstall ./internal/shortcut ./internal/paths ./internal/brandicon
 
       # The executable's icon comes from the project's own PNG, not from the
       # framework's default: cmd/nebula-icon writes build/windows/icon.ico with
@@ -284,6 +357,11 @@ jobs:
         shell: bash
         env:
           LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "1"
+          CC: x86_64-w64-mingw32-gcc
+          CXX: x86_64-w64-mingw32-g++
         run: |
           set -euo pipefail
           ldflags="-s -w"
