@@ -236,19 +236,19 @@ func TestTheSkinsAddressIsAPrefixOnThePublicAddress(t *testing.T) {
 		t.Fatalf("SkinsPublicURL() = %q, want the existing address %q", got, want)
 	}
 
-	t.Setenv("SKINS_URL", " http://127.0.0.1:39082/ ")
+	t.Setenv("SKINS_URL", " http://127.0.0.1:39083/ ")
 	cfg = FromEnv("test")
-	if cfg.SkinsURL != "http://127.0.0.1:39082" {
+	if cfg.SkinsURL != "http://127.0.0.1:39083" {
 		t.Fatalf("SKINS_URL = %q", cfg.SkinsURL)
 	}
 	if err := cfg.ValidateSkins(); err != nil {
 		t.Fatalf("ValidateSkins: %v", err)
 	}
 	for _, bad := range []string{
-		"127.0.0.1:39082",
-		"ftp://127.0.0.1:39082",
-		"http://127.0.0.1:39082/api/skins",
-		"http://127.0.0.1:39082?x=1",
+		"127.0.0.1:39083",
+		"ftp://127.0.0.1:39083",
+		"http://127.0.0.1:39083/api/skins",
+		"http://127.0.0.1:39083?x=1",
 		"http:///",
 	} {
 		cfg.SkinsURL = bad

@@ -65,7 +65,7 @@ See `server/plugged-host.env.example`. Required values:
 | `GITHUB_TOKEN` | Fine-grained PAT, Contents: Read-only on all three private repos |
 | `LISTEN` | `:39079` |
 | `WEB_LISTEN` | Empty by default; set it only to bind the site on a second local port |
-| `SKINS_URL` | Empty by default; the Skins service's own address (`http://127.0.0.1:39082`) on the instance that publishes `/api/skins/...` |
+| `SKINS_URL` | Empty by default; the Skins service's own address (`http://127.0.0.1:39083`) on the instance that publishes `/api/skins/...` |
 | `PUBLIC_BASE_URL` | `https://installer.nebula.xyz.ci` (also the default) |
 | `SITE_URL` | `https://nebula.xyz.ci` (also the default) |
 | `SERVE_COMPONENT` | Empty |

@@ -218,12 +218,12 @@ jobs:
           set -euo pipefail
           storage="$(mktemp -d)"
           SKINS_DSN="${SKINS_TEST_DSN}" SKINS_STORAGE_DIR="$storage" \
-            SKINS_LISTEN=127.0.0.1:39082 SKINS_MIGRATE=1 \
+            SKINS_LISTEN=127.0.0.1:39083 SKINS_MIGRATE=1 \
             /tmp/nebula-skins >"$storage/service.log" 2>&1 &
           pid=$!
           ready=""
           for _ in $(seq 1 40); do
-            if /tmp/nebula-skins -healthcheck http://127.0.0.1:39082/healthz; then
+            if /tmp/nebula-skins -healthcheck http://127.0.0.1:39083/healthz; then
               ready=1
               break
             fi
