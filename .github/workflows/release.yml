@@ -22,7 +22,7 @@ concurrency:
 jobs:
   release:
     name: Build and publish the installer
-    runs-on: windows-latest
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v4
 
