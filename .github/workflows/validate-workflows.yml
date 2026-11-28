@@ -2,12 +2,16 @@ name: Validate GitHub Actions workflows
 
 on:
   push:
-    branches: [main, "ci/**"]
+    branches: [main]
   pull_request:
     branches: [main]
 
 permissions:
   contents: read
+
+concurrency:
+  group: validate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   actionlint:
