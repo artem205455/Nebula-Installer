@@ -188,7 +188,7 @@ jobs:
         run: |
           set -euo pipefail
           prefix="/home/container/nebula-data/tools/conda/env"
-          if [ ! -x "$prefix/bin/mysqld" ] || [ ! -x "$prefix/bin/mysql" ] || [ ! -x "$prefix/bin/mysqladmin" ]; then
+          if [ ! -x "$prefix/bin/mysqld" ]; then
             micromamba_bin="$(command -v micromamba || true)"
             if [ -z "$micromamba_bin" ]; then
               micromamba_bin="$(find /home/container/nebula-data/tools -type f -name micromamba -perm -111 -print -quit 2>/dev/null || true)"
@@ -199,30 +199,36 @@ jobs:
             fi
             "$micromamba_bin" install --yes --prefix "$prefix" --channel conda-forge "mysql-server=9.7.4"
           fi
-          for binary in mysqld mysql mysqladmin; do
-            test -x "$prefix/bin/$binary" || { echo "::error::$prefix/bin/$binary is missing"; exit 1; }
-          done
+          test -x "$prefix/bin/mysqld" || { echo "::error::MySQL server binary is missing"; exit 1; }
 
           data="$RUNNER_TEMP/nebula-mysql-data"
-          socket="$RUNNER_TEMP/nebula-mysql.sock"
           pidfile="$RUNNER_TEMP/nebula-mysql.pid"
           logfile="$RUNNER_TEMP/nebula-mysql.log"
-          rm -rf "$data" "$socket" "$pidfile" "$logfile"
+          initfile="$RUNNER_TEMP/nebula-mysql-init.sql"
+          rm -rf "$data" "$pidfile" "$logfile" "$initfile"
           mkdir -p "$data"
 
           "$prefix/bin/mysqld" --no-defaults --initialize-insecure \
             --basedir="$prefix" --datadir="$data" --user="$(id -un)"
 
+          cat > "$initfile" <<'SQL'
+          CREATE DATABASE IF NOT EXISTS nebula_skins_test;
+          CREATE USER IF NOT EXISTS 'nebula'@'127.0.0.1' IDENTIFIED BY 'nebula';
+          GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'127.0.0.1';
+          FLUSH PRIVILEGES;
+          SQL
+
           "$prefix/bin/mysqld" --no-defaults \
             --basedir="$prefix" --datadir="$data" \
-            --socket="$socket" --port=3306 --bind-address=127.0.0.1 --mysqlx=0 \
-            --pid-file="$pidfile" --log-error="$logfile" --user="$(id -un)" &
+            --port=3306 --bind-address=127.0.0.1 --mysqlx=0 \
+            --init-file="$initfile" --pid-file="$pidfile" \
+            --log-error="$logfile" --user="$(id -un)" &
           server_pid=$!
           printf '%s\n' "$server_pid" > "$RUNNER_TEMP/nebula-mysql-process.pid"
 
           ready=""
-          for _ in $(seq 1 45); do
-            if "$prefix/bin/mysqladmin" --no-defaults --protocol=socket --socket="$socket" -uroot ping --silent >/dev/null 2>&1; then
+          for _ in $(seq 1 60); do
+            if grep -qi "ready for connections" "$logfile" 2>/dev/null; then
               ready=1
               break
             fi
@@ -236,13 +242,7 @@ jobs:
             echo "::error::local MySQL did not become ready"
             exit 1
           fi
-
-          "$prefix/bin/mysql" --no-defaults --protocol=socket --socket="$socket" -uroot <<'SQL'
-          CREATE DATABASE IF NOT EXISTS nebula_skins_test;
-          CREATE USER IF NOT EXISTS 'nebula'@'127.0.0.1' IDENTIFIED BY 'nebula';
-          GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'127.0.0.1';
-          FLUSH PRIVILEGES;
-          SQL
+          rm -f "$initfile"
 
       - name: Diagnose runner storage and prepare temporary space
         shell: bash
@@ -320,6 +320,11 @@ jobs:
           wait "$pid" 2>/dev/null || true
           cat "$storage/service.log"
           test "${ready:-}" = "1" || { echo "::error::the service did not answer /healthz"; exit 1; }
+          grep -q '"db":"ok"' "$storage/service.log" || { echo "::error::the service never reported DB health"; exit 1; }
+          if grep -qi 'change-me\|nebula:nebula' "$storage/service.log"; then
+            echo "::error::the service log carries the database password"
+            exit 1
+          fi
 
       - name: Stop local MySQL
         if: always()
@@ -336,11 +341,6 @@ jobs:
             done
             kill -9 "$pid" 2>/dev/null || true
             rm -f "$pidfile"
-          fi
-          grep -q '"db":"ok"' "$storage/service.log" || true
-          if grep -qi 'change-me\|nebula:nebula' "$storage/service.log"; then
-            echo "::error::the service log carries the database password"
-            exit 1
           fi
 
   build:
