@@ -17,7 +17,7 @@ stages:
 
 test:
   stage: test
-  image: golang:1.22
+  image: golang:1.25
   variables:
     GOFLAGS: "-buildvcs=false"
   script:
@@ -117,7 +117,7 @@ test:
 # it by its alias, not by 127.0.0.1.
 skins:
   stage: test
-  image: golang:1.22
+  image: golang:1.25
   services:
     - name: mysql:8.0
       alias: mysql
@@ -156,13 +156,21 @@ skins:
         -o /tmp/nebula-skins ./skins/cmd/nebula-skins
       test -x /tmp/nebula-skins
       storage="$(mktemp -d)"
+      # The address the service binds is its own default, so it is read from the
+      # service instead of being written here: a default that moves must not
+      # leave this pipeline probing a port nothing listens on.
+      resolved=$(SKINS_DSN="${SKINS_TEST_DSN}" SKINS_STORAGE_DIR="$storage" \
+        /tmp/nebula-skins -print-config)
+      echo "$resolved"
+      listen=$(printf '%s\n' "$resolved" | sed -n 's/^listen=//p')
+      test -n "$listen" || { echo "the service printed no listen address"; exit 1; }
       SKINS_DSN="${SKINS_TEST_DSN}" SKINS_STORAGE_DIR="$storage" \
-        SKINS_LISTEN=127.0.0.1:39082 SKINS_MIGRATE=1 \
+        SKINS_MIGRATE=1 \
         /tmp/nebula-skins >"$storage/service.log" 2>&1 &
       pid=$!
       ready=""
       for _ in $(seq 1 40); do
-        if /tmp/nebula-skins -healthcheck http://127.0.0.1:39082/healthz; then
+        if /tmp/nebula-skins -healthcheck "http://${listen}/healthz"; then
           ready=1
           break
         fi
@@ -193,7 +201,13 @@ build:
       choco install -y golang --no-progress
       $env:PATH = "C:\Program Files\Go\bin;$env:PATH"
       go version
-      go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+      # The Wails CLI must be the release the library in go.mod is: a newer CLI
+      # refuses a project pinned to an older library, and an older one refuses a
+      # newer library. Both states of this repository therefore build.
+      $wailsVersion = (go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)
+      if (-not $wailsVersion) { throw 'go.mod does not pin github.com/wailsapp/wails/v2' }
+      Write-Host "wails CLI $wailsVersion"
+      go install "github.com/wailsapp/wails/v2/cmd/wails@$wailsVersion"
       $env:PATH = "$env:USERPROFILE\go\bin;$env:PATH"
       go mod tidy
 
