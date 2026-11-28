@@ -97,6 +97,12 @@ jobs:
         shell: bash
         env:
           LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "1"
+          CC: x86_64-w64-mingw32-gcc
+          CXX: x86_64-w64-mingw32-g++
         run: |
           set -euo pipefail
           ldflags="-s -w -X github.com/nebula-client/installer/internal/config.ManifestURL=${LAUNCHER_MANIFEST_URL}"
