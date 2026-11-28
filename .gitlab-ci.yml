@@ -1,0 +1,251 @@
+# Nebula Installer — GitLab CI.
+#
+# GitLab.com's Free plan includes 400 compute minutes a month on the instance
+# runners, and the Windows fleet (beta, tag saas-windows-medium-amd64) is charged
+# at cost factor 1, the same as a small Linux runner (docs.gitlab.com: "Compute
+# minutes", "Hosted runners on Windows"). Nothing here is a paid tier, nothing
+# registers a runner, and no machine of the owner is used.
+#
+# This file mirrors .github/workflows/ci.yml job for job and command for
+# command: `test`, `skins` and `build` are the same three checks with the same
+# assertions. It runs only after the repository is mirrored to GitLab and the
+# mirror's pipelines are enabled — see docs/CI.md.
+
+stages:
+  - test
+  - build
+
+test:
+  stage: test
+  image: golang:1.22
+  variables:
+    GOFLAGS: "-buildvcs=false"
+  script:
+    - go version
+    - go mod tidy
+    - go vet ./internal/... ./cmd/...
+    - go test -race -count=1 ./internal/... ./cmd/...
+    - go build -o /tmp/nebula-release ./cmd/nebula-release
+    # End-to-end exercise of the release tool: pack and sign a launcher fixture
+    # and a client fixture with a key generated for this run only, verify both,
+    # and prove that one component's manifest cannot pass as the other's. The key
+    # never leaves the runner and nothing is published.
+    - |
+      set -euo pipefail
+      work="$(mktemp -d)"
+      mkdir -p "$work/launcher" "$work/client/mods"
+      printf 'launcher fixture\n' > "$work/launcher/Nebula.exe"
+      printf 'jar fixture\n' > "$work/client/mods/NebulaClient-0.0.0.jar"
+
+      go run ./cmd/nebula-release keygen -out "$work/keys" -key-id launcher-release-1
+      go run ./cmd/nebula-release keygen -out "$work/keys" -key-id client-release-1
+
+      go run ./cmd/nebula-release build \
+        -src "$work/launcher" -out "$work/dist" \
+        -component launcher -version 0.0.0 -channel stable \
+        -base-url https://example.invalid/releases/download/launcher-stable \
+        -key "$work/keys/launcher-release-1.key" -key-id launcher-release-1
+
+      go run ./cmd/nebula-release build \
+        -src "$work/client" -out "$work/dist" \
+        -component client -version 0.0.0 -channel stable \
+        -base-url https://example.invalid/releases/download/client-stable \
+        -key "$work/keys/client-release-1.key" -key-id client-release-1
+
+      go run ./cmd/nebula-release verify \
+        -manifest "$work/dist/launcher-manifest.json" \
+        -package "$work/dist/nebula-launcher-0.0.0.zip" \
+        -pubkey "$work/keys/launcher-release-1.pub"
+      go run ./cmd/nebula-release verify \
+        -manifest "$work/dist/client-manifest.json" \
+        -package "$work/dist/nebula-client-0.0.0.zip" \
+        -pubkey "$work/keys/client-release-1.pub"
+
+      grep -q '"component": "launcher"' "$work/dist/launcher-manifest.json"
+      grep -q '"component": "client"' "$work/dist/client-manifest.json"
+      grep -q '"entrypoint": "Nebula.exe"' "$work/dist/launcher-manifest.json"
+      if grep -q '"entrypoint"' "$work/dist/client-manifest.json"; then
+        echo "the client manifest must not name an entrypoint"
+        exit 1
+      fi
+
+      if go run ./cmd/nebula-release build \
+           -src "$work/client" -out "$work/dist-bad" \
+           -component client -version 0.0.0 \
+           -base-url https://example.invalid/releases/download/client-stable \
+           -entrypoint Nebula.exe \
+           -key "$work/keys/client-release-1.key" >/dev/null 2>&1; then
+        echo "a client release with an entrypoint was accepted"
+        exit 1
+      fi
+
+      mkdir -p "$work/empty"
+      printf 'not the launcher\n' > "$work/empty/Other.exe"
+      if go run ./cmd/nebula-release build \
+           -src "$work/empty" -out "$work/dist-bad2" \
+           -component launcher -version 0.0.0 \
+           -base-url https://example.invalid/releases/download/launcher-stable \
+           -key "$work/keys/launcher-release-1.key" >/dev/null 2>&1; then
+        echo "a launcher package without its entrypoint was accepted"
+        exit 1
+      fi
+
+      if go run ./cmd/nebula-release build \
+           -src "$work/launcher" -out "$work/dist-http" \
+           -component launcher -version 0.0.0 \
+           -base-url http://151.115.98.31:39081/launcher/stable \
+           -key "$work/keys/launcher-release-1.key" >/dev/null 2>&1; then
+        echo "a plain http package URL was signed without -allow-plain-http"
+        exit 1
+      fi
+      go run ./cmd/nebula-release build \
+        -src "$work/launcher" -out "$work/dist-http" \
+        -component launcher -version 0.0.0 -channel stable \
+        -base-url http://151.115.98.31:39081/launcher/stable \
+        -key "$work/keys/launcher-release-1.key" -key-id launcher-release-1 \
+        -allow-plain-http
+      grep -q '"url": "http://151.115.98.31:39081/launcher/stable/nebula-launcher-0.0.0.zip"' \
+        "$work/dist-http/launcher-manifest.json"
+      go run ./cmd/nebula-release verify \
+        -manifest "$work/dist-http/launcher-manifest.json" \
+        -package "$work/dist-http/nebula-launcher-0.0.0.zip" \
+        -pubkey "$work/keys/launcher-release-1.pub" -allow-plain-http
+
+# Nebula Skins: the API is a separate process in this repository, and it is
+# checked here with a real MySQL server, so a run without a database cannot be
+# green. GitLab starts the service container next to the job and the job reaches
+# it by its alias, not by 127.0.0.1.
+skins:
+  stage: test
+  image: golang:1.22
+  services:
+    - name: mysql:8.0
+      alias: mysql
+  variables:
+    MYSQL_ROOT_PASSWORD: root
+    MYSQL_DATABASE: nebula_skins_test
+    MYSQL_USER: nebula
+    MYSQL_PASSWORD: nebula
+    SKINS_TEST_DSN: "nebula:nebula@tcp(mysql:3306)/nebula_skins_test?parseTime=true&loc=UTC"
+    SKINS_REQUIRE_DB: "1"
+    GOFLAGS: "-buildvcs=false"
+  script:
+    - go mod tidy
+    - |
+      set -euo pipefail
+      # The service container needs a moment before the driver can connect.
+      for _ in $(seq 1 60); do
+        if (echo > /dev/tcp/mysql/3306) 2>/dev/null; then break; fi
+        sleep 1
+      done
+    - |
+      set -euo pipefail
+      unformatted="$(gofmt -l skins)"
+      if [ -n "$unformatted" ]; then
+        echo "these files are not gofmt'ed:"
+        echo "$unformatted"
+        gofmt -d skins || true
+        exit 1
+      fi
+    - go vet ./skins/...
+    - go test -race -count=1 ./skins/...
+    - |
+      set -euo pipefail
+      CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+        -ldflags "-s -w -X main.version=$(git rev-parse --short HEAD)" \
+        -o /tmp/nebula-skins ./skins/cmd/nebula-skins
+      test -x /tmp/nebula-skins
+      storage="$(mktemp -d)"
+      SKINS_DSN="${SKINS_TEST_DSN}" SKINS_STORAGE_DIR="$storage" \
+        SKINS_LISTEN=127.0.0.1:39082 SKINS_MIGRATE=1 \
+        /tmp/nebula-skins >"$storage/service.log" 2>&1 &
+      pid=$!
+      ready=""
+      for _ in $(seq 1 40); do
+        if /tmp/nebula-skins -healthcheck http://127.0.0.1:39082/healthz; then
+          ready=1
+          break
+        fi
+        if ! kill -0 "$pid" 2>/dev/null; then
+          break
+        fi
+        sleep 1
+      done
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      cat "$storage/service.log"
+      test "${ready:-}" = "1" || { echo "the service did not answer /healthz"; exit 1; }
+      if grep -qi 'change-me\|nebula:nebula' "$storage/service.log"; then
+        echo "the service log carries the database password"
+        exit 1
+      fi
+
+# The Windows build. The runner is the GitLab.com fleet (beta): it provisions a
+# fresh Windows 2022 virtual machine per job, has Go and Chocolatey preinstalled,
+# runs the job as an administrator, and its shell is PowerShell.
+build:
+  stage: build
+  tags:
+    - saas-windows-medium-amd64
+  script:
+    - |
+      $ErrorActionPreference = 'Stop'
+      choco install -y golang --no-progress
+      $env:PATH = "C:\Program Files\Go\bin;$env:PATH"
+      go version
+      go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+      $env:PATH = "$env:USERPROFILE\go\bin;$env:PATH"
+      go mod tidy
+
+      # The Windows-only packages are compiled and exercised here: the registry
+      # entry, the .lnk files, the disk probe and the PE resource reader.
+      go test -count=1 ./internal/uninstall ./internal/shortcut ./internal/paths ./internal/brandicon
+
+      go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
+      New-Item -ItemType Directory -Force build | Out-Null
+      Copy-Item -Path frontend/dist/logo.png -Destination build/appicon.png -Force
+
+      # The launcher manifest URL is baked in at build time. The build uses the
+      # configured URL when the variable exists and falls back to the built-in
+      # default otherwise, so an ordinary build stays verifiable; a *release*
+      # build refuses to run without it (see release.yml).
+      $ldflags = '-s -w'
+      if ($env:LAUNCHER_MANIFEST_URL) {
+        $ldflags += " -X github.com/nebula-client/installer/internal/config.ManifestURL=$env:LAUNCHER_MANIFEST_URL"
+        Write-Host "manifest url: $env:LAUNCHER_MANIFEST_URL"
+      } else {
+        Write-Host 'LAUNCHER_MANIFEST_URL is not set; the built-in default URL is used'
+      }
+      wails build -clean -platform windows/amd64 -ldflags "$ldflags"
+      if (-not (Test-Path -Path build/bin/NebulaInstaller.exe)) {
+        throw 'build/bin/NebulaInstaller.exe was not produced'
+      }
+      $size = (Get-Item build/bin/NebulaInstaller.exe).Length
+      Write-Host "NebulaInstaller.exe is $size bytes"
+      if ($size -lt 1000000) { throw "NebulaInstaller.exe is only $size bytes" }
+
+      go run ./cmd/nebula-brandicon -verify-pe build/bin/NebulaInstaller.exe -ico build/windows/icon.ico
+
+      New-Item -ItemType Directory -Force build/server | Out-Null
+      $version = (git rev-parse --short HEAD)
+      $env:GOOS = 'linux'
+      $env:GOARCH = 'amd64'
+      go build -trimpath -ldflags "-s -w -X main.version=$version" -o build/server/nebula-server ./cmd/nebula-server
+      $env:GOOS = 'windows'
+      go build -trimpath -ldflags "-s -w -X main.version=$version" -o build/server/nebula-server.exe ./cmd/nebula-server
+      Remove-Item Env:GOOS
+      Remove-Item Env:GOARCH
+      Compress-Archive -Path build/server/nebula-server, build/server/nebula-server.exe -DestinationPath build/server/nebula-server.zip -Force
+
+      $hash = (Get-FileHash -Algorithm SHA256 -Path build/bin/NebulaInstaller.exe).Hash.ToLower()
+      "$hash  NebulaInstaller.exe" | Set-Content -Encoding ascii build/bin/NebulaInstaller.exe.sha256
+      Get-Content build/bin/NebulaInstaller.exe.sha256
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    paths:
+      - build/bin/NebulaInstaller.exe
+      - build/bin/NebulaInstaller.exe.sha256
+      - build/server/nebula-server
+      - build/server/nebula-server.exe
+      - build/server/nebula-server.zip
