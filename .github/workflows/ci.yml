@@ -165,7 +165,10 @@ jobs:
   skins:
     name: skins
     runs-on: [self-hosted, linux, x64]
-    env:
+    services:
+      mysql:
+        image: mariadb:11
+        env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: nebula_skins_test
           MYSQL_USER: nebula
@@ -295,7 +298,6 @@ jobs:
         shell: bash
         env:
           LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
-        env:
           GOOS: windows
           GOARCH: amd64
           CGO_ENABLED: "1"
