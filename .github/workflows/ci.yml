@@ -22,8 +22,28 @@ jobs:
   test:
     name: test
     runs-on: [self-hosted, linux, x64]
+    env:
+      TMPDIR: ${{ runner.temp }}/nebula-tmp
+      GOTMPDIR: ${{ runner.temp }}/nebula-go-tmp
     steps:
       - uses: actions/checkout@v4
+
+      - name: Diagnose runner storage and prepare temporary space
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "===== Filesystem capacity ====="
+          df -hT
+          echo "===== Inode capacity ====="
+          df -i
+          echo "===== Relevant directory usage ====="
+          for path in /home/container /home/container/.nebula-runners /home/container/.tools /home/container/.cache /home/container/go /home/container/.gradle /tmp "$RUNNER_TEMP" "$GITHUB_WORKSPACE"; do
+            if [ -e "$path" ]; then du -xsh "$path" 2>/dev/null || true; fi
+          done
+          echo "===== Home directory breakdown ====="
+          du -x -h --max-depth=1 /home/container 2>/dev/null | sort -h | tail -n 25 || true
+          mkdir -p "$TMPDIR" "$GOTMPDIR"
+
 
       - name: Start the local MySQL-compatible database
         shell: bash
@@ -165,6 +185,9 @@ jobs:
   skins:
     name: skins
     runs-on: [self-hosted, linux, x64]
+    env:
+      TMPDIR: ${{ runner.temp }}/nebula-tmp
+      GOTMPDIR: ${{ runner.temp }}/nebula-go-tmp
     services:
       mysql:
         image: mariadb:11
@@ -185,6 +208,23 @@ jobs:
       SKINS_REQUIRE_DB: "1"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Diagnose runner storage and prepare temporary space
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "===== Filesystem capacity ====="
+          df -hT
+          echo "===== Inode capacity ====="
+          df -i
+          echo "===== Relevant directory usage ====="
+          for path in /home/container /home/container/.nebula-runners /home/container/.tools /home/container/.cache /home/container/go /home/container/.gradle /tmp "$RUNNER_TEMP" "$GITHUB_WORKSPACE"; do
+            if [ -e "$path" ]; then du -xsh "$path" 2>/dev/null || true; fi
+          done
+          echo "===== Home directory breakdown ====="
+          du -x -h --max-depth=1 /home/container 2>/dev/null | sort -h | tail -n 25 || true
+          mkdir -p "$TMPDIR" "$GOTMPDIR"
+
 
       - uses: actions/setup-go@v5
         with:
@@ -254,8 +294,28 @@ jobs:
   build:
     name: build
     runs-on: [self-hosted, linux, x64]
+    env:
+      TMPDIR: ${{ runner.temp }}/nebula-tmp
+      GOTMPDIR: ${{ runner.temp }}/nebula-go-tmp
     steps:
       - uses: actions/checkout@v4
+
+      - name: Diagnose runner storage and prepare temporary space
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "===== Filesystem capacity ====="
+          df -hT
+          echo "===== Inode capacity ====="
+          df -i
+          echo "===== Relevant directory usage ====="
+          for path in /home/container /home/container/.nebula-runners /home/container/.tools /home/container/.cache /home/container/go /home/container/.gradle /tmp "$RUNNER_TEMP" "$GITHUB_WORKSPACE"; do
+            if [ -e "$path" ]; then du -xsh "$path" 2>/dev/null || true; fi
+          done
+          echo "===== Home directory breakdown ====="
+          du -x -h --max-depth=1 /home/container 2>/dev/null | sort -h | tail -n 25 || true
+          mkdir -p "$TMPDIR" "$GOTMPDIR"
+
 
       - uses: actions/setup-go@v5
         with:
