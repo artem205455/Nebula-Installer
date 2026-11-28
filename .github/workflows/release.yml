@@ -20,6 +20,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Windows-only: the installer is a Windows PE built by `wails build`. The
+  # runners registered for this repository carry the linux/x64 labels, so this
+  # job stays on the GitHub-hosted image and is named here rather than moved to
+  # a runner that cannot produce it.
   release:
     name: Build and publish the installer
     runs-on: windows-latest

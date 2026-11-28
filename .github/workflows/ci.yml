@@ -21,7 +21,7 @@ concurrency:
 jobs:
   test:
     name: test
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v4
 
@@ -145,7 +145,7 @@ jobs:
   # VPS runs.
   skins:
     name: skins
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     services:
       mysql:
         image: mysql:8.0
@@ -232,6 +232,11 @@ jobs:
             exit 1
           fi
 
+  # Windows-only: `wails build -platform windows/amd64` produces a Windows PE,
+  # and this job hashes the icon inside that PE and exercises the Windows-only
+  # packages (registry, .lnk files, the disk probe). The runners registered for
+  # this repository carry the linux/x64 labels, so this job is the one that
+  # cannot move there; it is named here rather than switched silently.
   build:
     name: build
     runs-on: windows-latest
