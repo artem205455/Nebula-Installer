@@ -25,6 +25,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Start the local MySQL-compatible database
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v systemctl >/dev/null 2>&1; then
+            systemctl start mariadb 2>/dev/null || systemctl start mysql
+          else
+            service mariadb start 2>/dev/null || service mysql start
+          fi
+          mysqladmin ping --silent
+          mysql -uroot <<'SQL'
+          CREATE DATABASE IF NOT EXISTS nebula_skins_test;
+          CREATE USER IF NOT EXISTS 'nebula'@'127.0.0.1' IDENTIFIED BY 'nebula';
+          CREATE USER IF NOT EXISTS 'nebula'@'localhost' IDENTIFIED BY 'nebula';
+          GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'127.0.0.1';
+          GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'localhost';
+          FLUSH PRIVILEGES;
+          SQL
+
       - uses: actions/setup-go@v5
         with:
           go-version: "1.22"
@@ -145,11 +164,8 @@ jobs:
   # VPS runs.
   skins:
     name: skins
-    runs-on: ubuntu-latest
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
+    runs-on: [self-hosted, linux, x64]
+    env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: nebula_skins_test
           MYSQL_USER: nebula
@@ -234,7 +250,7 @@ jobs:
 
   build:
     name: build
-    runs-on: windows-latest
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v4
 
@@ -256,7 +272,7 @@ jobs:
       # the PE resource reader can actually run.
       - name: Test the Windows-only code
         shell: bash
-        run: go test -count=1 ./internal/uninstall ./internal/shortcut ./internal/paths ./internal/brandicon
+        run: GOOS=windows GOARCH=amd64 go test -exec wine -count=1 ./internal/uninstall ./internal/shortcut ./internal/paths ./internal/brandicon
 
       # The executable's icon comes from the project's own PNG, not from the
       # framework's default: cmd/nebula-icon writes build/windows/icon.ico with
