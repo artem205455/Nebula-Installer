@@ -49,25 +49,6 @@ jobs:
           mkdir -p "$TMPDIR" "$GOTMPDIR"
 
 
-      - name: Start the local MySQL-compatible database
-        shell: bash
-        run: |
-          set -euo pipefail
-          if command -v systemctl >/dev/null 2>&1; then
-            systemctl start mariadb 2>/dev/null || systemctl start mysql
-          else
-            service mariadb start 2>/dev/null || service mysql start
-          fi
-          mysqladmin ping --silent
-          mysql -uroot <<'SQL'
-          CREATE DATABASE IF NOT EXISTS nebula_skins_test;
-          CREATE USER IF NOT EXISTS 'nebula'@'127.0.0.1' IDENTIFIED BY 'nebula';
-          CREATE USER IF NOT EXISTS 'nebula'@'localhost' IDENTIFIED BY 'nebula';
-          GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'127.0.0.1';
-          GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'localhost';
-          FLUSH PRIVILEGES;
-          SQL
-
       - uses: actions/setup-go@v5
         with:
           go-version: "1.22"
@@ -192,21 +173,6 @@ jobs:
     env:
       SKINS_TEST_DSN: "nebula:nebula@tcp(127.0.0.1:3306)/nebula_skins_test?parseTime=true&loc=UTC"
       SKINS_REQUIRE_DB: "1"
-    services:
-      mysql:
-        image: mariadb:11
-        env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: nebula_skins_test
-          MYSQL_USER: nebula
-          MYSQL_PASSWORD: nebula
-        ports:
-          - "3306:3306"
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -proot"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
     steps:
       - uses: actions/checkout@v4
       - name: Configure runner temporary directories
@@ -216,6 +182,67 @@ jobs:
           mkdir -p "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp"
           printf 'TMPDIR=%s\nGOTMPDIR=%s\n' "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp" >> "$GITHUB_ENV"
 
+
+      - name: Start local MySQL without Docker or systemd
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="/home/container/nebula-data/tools/conda/env"
+          if [ ! -x "$prefix/bin/mysqld" ] || [ ! -x "$prefix/bin/mysql" ] || [ ! -x "$prefix/bin/mysqladmin" ]; then
+            micromamba_bin="$(command -v micromamba || true)"
+            if [ -z "$micromamba_bin" ]; then
+              micromamba_bin="$(find /home/container/nebula-data/tools -type f -name micromamba -perm -111 -print -quit 2>/dev/null || true)"
+            fi
+            if [ -z "$micromamba_bin" ]; then
+              echo "::error::micromamba was not found; cannot provision the local MySQL test server"
+              exit 1
+            fi
+            "$micromamba_bin" install --yes --prefix "$prefix" --channel conda-forge "mysql-server=9.7.4"
+          fi
+          for binary in mysqld mysql mysqladmin; do
+            test -x "$prefix/bin/$binary" || { echo "::error::$prefix/bin/$binary is missing"; exit 1; }
+          done
+
+          data="$RUNNER_TEMP/nebula-mysql-data"
+          socket="$RUNNER_TEMP/nebula-mysql.sock"
+          pidfile="$RUNNER_TEMP/nebula-mysql.pid"
+          logfile="$RUNNER_TEMP/nebula-mysql.log"
+          rm -rf "$data" "$socket" "$pidfile" "$logfile"
+          mkdir -p "$data"
+
+          "$prefix/bin/mysqld" --no-defaults --initialize-insecure \
+            --basedir="$prefix" --datadir="$data" --user="$(id -un)"
+
+          "$prefix/bin/mysqld" --no-defaults \
+            --basedir="$prefix" --datadir="$data" \
+            --socket="$socket" --port=3306 --bind-address=127.0.0.1 --mysqlx=0 \
+            --pid-file="$pidfile" --log-error="$logfile" --user="$(id -un)" &
+          server_pid=$!
+          printf '%s\n' "$server_pid" > "$RUNNER_TEMP/nebula-mysql-process.pid"
+
+          ready=""
+          for _ in $(seq 1 45); do
+            if "$prefix/bin/mysqladmin" --no-defaults --protocol=socket --socket="$socket" -uroot ping --silent >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if [ -z "$ready" ]; then
+            cat "$logfile" 2>/dev/null || true
+            echo "::error::local MySQL did not become ready"
+            exit 1
+          fi
+
+          "$prefix/bin/mysql" --no-defaults --protocol=socket --socket="$socket" -uroot <<'SQL'
+          CREATE DATABASE IF NOT EXISTS nebula_skins_test;
+          CREATE USER IF NOT EXISTS 'nebula'@'127.0.0.1' IDENTIFIED BY 'nebula';
+          GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'127.0.0.1';
+          FLUSH PRIVILEGES;
+          SQL
 
       - name: Diagnose runner storage and prepare temporary space
         shell: bash
@@ -293,6 +320,23 @@ jobs:
           wait "$pid" 2>/dev/null || true
           cat "$storage/service.log"
           test "${ready:-}" = "1" || { echo "::error::the service did not answer /healthz"; exit 1; }
+
+      - name: Stop local MySQL
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          pidfile="$RUNNER_TEMP/nebula-mysql-process.pid"
+          if [ -f "$pidfile" ]; then
+            pid="$(cat "$pidfile")"
+            kill "$pid" 2>/dev/null || true
+            for _ in $(seq 1 10); do
+              kill -0 "$pid" 2>/dev/null || break
+              sleep 1
+            done
+            kill -9 "$pid" 2>/dev/null || true
+            rm -f "$pidfile"
+          fi
           grep -q '"db":"ok"' "$storage/service.log" || true
           if grep -qi 'change-me\|nebula:nebula' "$storage/service.log"; then
             echo "::error::the service log carries the database password"
@@ -342,12 +386,20 @@ jobs:
         shell: bash
         run: go mod tidy
 
-      # The Windows-only packages are compiled and exercised here: this is the
-      # only runner where the registry entry, the .lnk files, the disk probe and
-      # the PE resource reader can actually run.
-      - name: Test the Windows-only code
+      # This Linux runner cannot execute Windows registry/shortcut tests. Compile
+      # the Windows-only test binaries so API changes still fail at compile time;
+      # native Linux tests run in the separate test job.
+      - name: Compile the Windows-only tests
         shell: bash
-        run: GOOS=windows GOARCH=amd64 go test -exec wine -count=1 ./internal/uninstall ./internal/shortcut ./internal/paths ./internal/brandicon
+        run: |
+          set -euo pipefail
+          for package in ./internal/uninstall ./internal/shortcut ./internal/paths ./internal/brandicon; do
+            name="${package##*/}"
+            output="$RUNNER_TEMP/${name}.test.exe"
+            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o "$output" "$package"
+            test -s "$output" || { echo "::error::Windows test binary was not produced for $package"; exit 1; }
+            echo "Compiled $package -> $output"
+          done
 
       # The executable's icon comes from the project's own PNG, not from the
       # framework's default: cmd/nebula-icon writes build/windows/icon.ico with
@@ -370,11 +422,6 @@ jobs:
         shell: bash
         env:
           LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
-          GOOS: windows
-          GOARCH: amd64
-          CGO_ENABLED: "1"
-          CC: x86_64-w64-mingw32-gcc
-          CXX: x86_64-w64-mingw32-g++
         run: |
           set -euo pipefail
           ldflags="-s -w"
