@@ -199,11 +199,7 @@ jobs:
 
           "$prefix/bin/mysqld" --no-defaults \
             --basedir="$prefix" --datadir="$data" \
- feature/skins-prefix
             --port=33182 --bind-address=127.0.0.1 --mysqlx=0 \
-
-            --port=33183 --bind-address=127.0.0.1 --mysqlx=0 \
-main
             --init-file="$initfile" --pid-file="$pidfile" \
             --log-error="$logfile" --user="$(id -un)" &
           server_pid=$!
