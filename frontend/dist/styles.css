@@ -644,3 +644,136 @@ body[data-screen="error"] .brand {
   color: var(--dim);
   word-break: break-all;
 }
+
+/* Verification. The list says what will run and the output shows what the
+   script printed, so the two share the screen instead of pushing the actions
+   out of the window. Nothing here claims a state: every chip is written by the
+   script's own markers. */
+.screen.verify {
+  overflow: hidden;
+  gap: 6px;
+}
+
+.verify-command {
+  margin: 0;
+  font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
+  font-size: 10.5px;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+
+/* The list and the output share whatever height is left, so a long check list
+   in a 520 px window never pushes the actions out of it. */
+.verify-list {
+  flex: 1 1 auto;
+  min-height: 44px;
+  max-height: none;
+  margin: 0;
+}
+
+.verify-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--btn-radius);
+  background: var(--surface);
+}
+
+.step-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.step-name,
+.step-command {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.step-name {
+  font-size: 11px;
+  color: var(--text);
+}
+
+.step-command {
+  font-size: 9.5px;
+  color: var(--dim);
+}
+
+.step-chip {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  color: var(--dim);
+}
+
+.step-chip.running {
+  color: var(--accent-soft);
+  border-color: rgba(53, 184, 255, 0.5);
+}
+
+.step-chip.passed {
+  color: var(--brand);
+  border-color: rgba(86, 170, 255, 0.45);
+}
+
+.step-chip.failed {
+  color: var(--danger);
+  border-color: rgba(255, 141, 141, 0.5);
+}
+
+.run-step {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--brand);
+  font-family: inherit;
+  font-size: 9px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.run-step:hover {
+  background: var(--surface-hover);
+  color: var(--accent-hover);
+}
+
+.run-step:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.verify-output {
+  flex: 1 1 auto;
+  min-height: 56px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--btn-radius);
+  background: rgba(10, 14, 22, 0.72);
+  color: var(--dim);
+  font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-y: auto;
+  user-select: text;
+}
