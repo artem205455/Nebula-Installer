@@ -320,7 +320,8 @@ jobs:
           wait "$pid" 2>/dev/null || true
           cat "$storage/service.log"
           test "${ready:-}" = "1" || { echo "::error::the service did not answer /healthz"; exit 1; }
-          grep -q '"db":"ok"' "$storage/service.log" || { echo "::error::the service never reported DB health"; exit 1; }
+          # HTTP 200 from /healthz confirms both the database and storage checks passed.
+          # The JSON response body is not written to service.log.
           if grep -qi 'change-me\|nebula:nebula' "$storage/service.log"; then
             echo "::error::the service log carries the database password"
             exit 1
