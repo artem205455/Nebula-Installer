@@ -46,6 +46,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Isolate Gitleaks temporary files for this job
+        shell: bash
+        run: |
+          set -euo pipefail
+          GITLEAKS_TMP="$RUNNER_TEMP/gitleaks"
+          mkdir -p "$GITLEAKS_TMP"
+          rm -f "$GITLEAKS_TMP/gitleaks.tmp"
+          echo "TMPDIR=$GITLEAKS_TMP" >> "$GITHUB_ENV"
+
       - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
