@@ -63,6 +63,17 @@ jobs:
         with:
           go-version: "1.26.x"
 
+      - name: Use the Go toolchain selected by setup-go
+        shell: bash
+        run: |
+          set -euo pipefail
+          GO_BIN="$(readlink -f "$(command -v go)")"
+          GO_ROOT="$(dirname "$(dirname "$GO_BIN")")"
+          test -d "$GO_ROOT/src/iter"
+          echo "GOROOT=$GO_ROOT" >> "$GITHUB_ENV"
+          go version
+          go env GOROOT
+
       # The scanner needs the module graph, and this repository carries no
       # go.sum: the same resolution the `test` job does.
       - name: Resolve modules
