@@ -71,6 +71,17 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /api", s.handleIndex)
+	// The Skins API is a path on this address, not a host or a port of its
+	// own: every method under it belongs to the service and is passed on with
+	// the prefix removed. Each method is registered on its own, because a path
+	// pattern without a method would make the site's own `GET /` ambiguous
+	// with it — net/http refuses two patterns where neither is more specific
+	// in both the method and the path.
+	skins := s.skinsHandler()
+	for _, method := range skinsMethods {
+		mux.Handle(method+" "+SkinsPrefix+"/", skins)
+	}
+	mux.HandleFunc("GET "+SkinsPrefix, s.handleSkinsPrefix)
 	mux.HandleFunc("GET /installer/stable/installer-info.json", s.handleInstallerInfo)
 	mux.HandleFunc("GET /{component}/stable/{asset}", s.handleAsset)
 	mux.HandleFunc("GET /", s.handleSite)
@@ -106,12 +117,13 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 }
 
 // Routes the server answers. They are the URLs the installer and the launcher
-// are built with, so they are not configurable per request.
+// are built with, so they are not configurable per request. A route says what
+// it serves and which component it belongs to — never the repository and the
+// tag behind it: which GitHub repository a release is published from is an
+// operator's detail, and a public route list is not the place for it.
 type routeInfo struct {
 	Path        string `json:"path"`
 	Component   string `json:"component"`
-	Repository  string `json:"repository"`
-	Tag         string `json:"tag"`
 	ContentType string `json:"contentType"`
 }
 
@@ -121,17 +133,15 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		if component.Name == s.cfg.Installer.Name {
 			routes = append(routes,
 				routeInfo{Path: "/installer/stable/" + InstallerAsset, Component: component.Name,
-					Repository: component.Repo, Tag: component.Tag, ContentType: assetContentType(InstallerAsset)},
+					ContentType: assetContentType(InstallerAsset)},
 				routeInfo{Path: "/installer/stable/" + InstallerChecksum, Component: component.Name,
-					Repository: component.Repo, Tag: component.Tag, ContentType: assetContentType(InstallerChecksum)},
+					ContentType: assetContentType(InstallerChecksum)},
 			)
 			continue
 		}
 		routes = append(routes, routeInfo{
 			Path:        "/" + component.Name + "/stable/" + component.ManifestName,
 			Component:   component.Name,
-			Repository:  component.Repo,
-			Tag:         component.Tag,
 			ContentType: "application/json; charset=utf-8",
 		})
 	}
@@ -143,29 +153,23 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"installer":      s.cfg.InstallerURL(),
 		"checksum":       s.cfg.InstallerChecksumURL(),
 		"routes":         routes,
+		// The Skins API is a path on this address, so the route list names
+		// the prefix and nothing else: whether the service is placed behind
+		// this instance, and at which address, is an operator's detail.
+		"skins": map[string]any{"prefix": SkinsPrefix},
 	})
 }
 
+// handleHealth is the public probe: it says that this instance answers, which
+// build it is and which component it serves, and nothing else. A token, a
+// repository, a cache lifetime, a strictness switch and an internal service
+// address are all an operator's business, and a public probe is not where they
+// are read.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":          "ok",
-		"version":         s.cfg.Version,
-		"publicBaseURL":   s.cfg.PublicBaseURL,
-		"siteURL":         s.cfg.SiteURL,
-		"installerURL":    s.cfg.InstallerURL(),
-		"serveComponent":  s.cfg.servedLabel(),
-		"tokenConfigured": s.cfg.Token != "",
-		"installer": map[string]string{"repo": s.cfg.Installer.Repo, "tag": s.cfg.Installer.Tag},
-		"launcher": map[string]string{
-			"repo": s.cfg.Launcher.Repo,
-			"tag":  s.cfg.Launcher.Tag,
-		},
-		"client": map[string]string{
-			"repo": s.cfg.Client.Repo,
-			"tag":  s.cfg.Client.Tag,
-		},
-		"assetCacheTTL":  s.cfg.AssetCacheTTL.String(),
-		"strictManifest": s.cfg.StrictManifestURL,
+		"status":         "ok",
+		"version":        s.cfg.Version,
+		"serveComponent": s.cfg.servedLabel(),
 	})
 }
 

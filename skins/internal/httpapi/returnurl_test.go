@@ -33,7 +33,9 @@ func TestValidReturnURLAcceptsTheLauncher(t *testing.T) {
 func TestValidReturnURLRefusesAnotherHost(t *testing.T) {
 	for _, raw := range []string{
 		"http://example.com:51234/nebula",
-		"https://skins.nebula.xyz.ci:443/",
+		// Even this product's own API address is not a callback: the
+		// launcher's listener is on the loopback and nowhere else.
+		"https://installer.nebula.xyz.ci:39079/api/skins/",
 		"http://localhost.evil.example:51234/",
 		"http://10.0.0.1:51234/nebula",
 		"http://192.168.1.2:51234/nebula",

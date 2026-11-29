@@ -4,8 +4,8 @@
 
 | Tool | Version | Notes |
 | --- | --- | --- |
-| Go | 1.22 or newer | the module targets 1.22 |
-| Wails CLI | v2.9.2 | `go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2` |
+| Go | 1.25.13 or newer | the module carries `go 1.25.13`; that is also the toolchain that carries the standard-library fixes the scanner lists |
+| Wails CLI | v2.17.1 | `go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1` — the newest v2. The older v2.9.2 CLI depends on `golang.org/x/tools@v0.17.0`, which does not compile on Go 1.24+ (`invalid array length -delta * delta` in `internal/tokeninternal`), so it cannot be the CLI of this toolchain |
 | WebView2 | Evergreen runtime | present on Windows 10/11; required on the target machine |
 | Node.js | not needed | the frontend is plain files, there is no bundler |
 
@@ -26,6 +26,38 @@ to resolve and checksum the dependencies. That is also why both workflows run it
 before anything else.
 
 Output: `build/bin/NebulaInstaller.exe`.
+
+## Verifying locally, without Actions minutes
+
+`scripts/verify-locally.ps1` runs what the workflows run — `go mod tidy`,
+`go vet`, `go test`, the distribution server build, the Wails CLI, the Windows
+build, the skins tests when a MySQL DSN is given, `govulncheck` and `gitleaks`
+when they are installed — and prints PASS, FAIL or SKIP for each step. It needs
+no Actions minutes and deploys nothing:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\verify-locally.ps1 -Root ..
+```
+
+`-Root` is the folder holding `Nebula-Installer`, `Nebula-Launcher` and
+`Nebula-Client`; it defaults to one level above this repository. A step whose
+tool is missing is printed as SKIP, never as PASS, and the summary exits
+non-zero when a step that ran failed or when a required step could not run.
+
+Two switches make the same script usable from the window. `-Plan` prints the
+step list as JSON and runs nothing; `-Only <id>` runs one step. That is the
+whole contract with `internal/localcheck`: it asks for the plan, runs the script
+and reads the `=== <id>`, `--- PASS: <id>`, `--- FAIL: <id> (exit N)` and
+`--- SKIP: <id>` markers the script prints. A step added to the script appears
+in the window with no second list to keep in step.
+
+In the installer those checks are the **Verification** screen: `Проверка` on the
+welcome screen, or in the maintenance screen. It shows the plan, runs one step
+or every step, streams the script's own output and prints the counts. A step
+that did not run stays "not run" or "skipped" — it is never drawn as passed.
+`Скрипт` reveals the script, `Папка…` points the window at another checkout for
+a build that was not started from one, and every line is also appended to
+`installer.log`.
 
 ## Development
 
@@ -140,3 +172,6 @@ go test ./internal/pack -run TestZipIsReproducible -v
   talks to `window.go.main.App` and `window.runtime.EventsOn`.
 * Strings live in the `I18N` object at the top of `app.js` (English and Russian,
   selected from `navigator.language`). Adding a language is one object.
+* The Verification screen draws only what `verify:line`, `verify:step` and
+  `verify:done` say. There is no second list of checks in JavaScript, and no
+  chip is ever set without an event: a step that did not run stays unverified.

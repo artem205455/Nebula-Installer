@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	skinsconfig "github.com/nebula-client/installer/skins/internal/config"
 	"github.com/nebula-client/installer/skins/internal/health"
 	"github.com/nebula-client/installer/skins/internal/ratelimit"
 	"github.com/nebula-client/installer/skins/internal/siteauth"
@@ -43,6 +44,10 @@ type Config struct {
 	// PublicBaseURL is the address clients and the site use, without a
 	// trailing slash.
 	PublicBaseURL string
+	// SiteURL is the website's own address, without a trailing slash. A
+	// player confirms a linking code there, so the URL a linking attempt
+	// answers with is built from it: the API's own address is not a page.
+	SiteURL string
 	// Now is the clock, which a test replaces.
 	Now func() time.Time
 	// Limiter is the limiter, which a test replaces with its own clock.
@@ -50,6 +55,10 @@ type Config struct {
 	// TrustedProxies are the proxies whose forwarded address is believed
 	// (§5). A request from any other address is counted by its own.
 	TrustedProxies []netip.Prefix
+	// Owners are the Nebula UUIDs of the catalog's owners: the only source
+	// of the administrative role, decided here and never read from a client.
+	// An empty list accepts no administrative call.
+	Owners []string
 }
 
 // Server is the state one handler holds.
@@ -60,9 +69,11 @@ type Server struct {
 	site          siteauth.Provider
 	logger        *slog.Logger
 	publicBaseURL string
+	siteURL       string
 	now           func() time.Time
 	limits        *ratelimit.Limiter
 	ips           *ipResolver
+	owners        []string
 }
 
 // New builds the service's handler: every route of §6, the contract's JSON
@@ -75,9 +86,11 @@ func New(cfg Config) http.Handler {
 		site:          cfg.Site,
 		logger:        cfg.Logger,
 		publicBaseURL: strings.TrimRight(strings.TrimSpace(cfg.PublicBaseURL), "/"),
+		siteURL:       strings.TrimRight(strings.TrimSpace(cfg.SiteURL), "/"),
 		now:           cfg.Now,
 		limits:        cfg.Limiter,
 		ips:           newIPResolver(cfg.TrustedProxies),
+		owners:        normalizeOwners(cfg.Owners),
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()
@@ -90,6 +103,12 @@ func New(cfg Config) http.Handler {
 	}
 	if s.site == nil {
 		s.site = siteauth.Unconfigured{}
+	}
+	if s.siteURL == "" {
+		// A handler built without a site address still answers a linking
+		// attempt, and the page it names is the website's own: a build that
+		// forgot the value must not point a player at the API.
+		s.siteURL = strings.TrimRight(skinsconfig.DefaultSiteURL, "/")
 	}
 
 	mux := http.NewServeMux()
@@ -109,6 +128,13 @@ func New(cfg Config) http.Handler {
 	route("/v1/link/{state}", "GET /v1/link/{state}", s.handleLinkState)
 	route("/v1/me", "GET /v1/me", s.handleMe)
 	route("/v1/me/skin", "POST, DELETE /v1/me/skin", s.handleSkin)
+	route("/v1/me/skins", "GET /v1/me/skins", s.handleMySkins)
+	route("/v1/me/cape", "POST, DELETE /v1/me/cape", s.handleCapeChoice)
+	route("/v1/capes", "GET /v1/capes", s.handleCapes)
+	route("/v1/capes/{id}/image.png", "GET /v1/capes/{id}/image.png", s.handleCapeImage)
+	route("/v1/admin/capes", "GET, POST /v1/admin/capes", s.handleAdminCapes)
+	route("/v1/admin/capes/{id}", "PATCH, DELETE /v1/admin/capes/{id}", s.handleAdminCape)
+	route("/v1/cosmetics", "POST /v1/cosmetics", s.handleCosmetics)
 	route("/v1/tokens/refresh", "POST /v1/tokens/refresh", s.handleRefresh)
 	route("/v1/logout", "POST /v1/logout", s.handleLogout)
 	route("/v1/users/{uuid}", "GET /v1/users/{uuid}", s.handleProfile)

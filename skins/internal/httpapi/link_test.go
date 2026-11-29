@@ -77,7 +77,10 @@ func TestTheLinkLifecycle(t *testing.T) {
 	if begin.ExpiresIn != int(store.LinkLifetime/time.Second) {
 		t.Fatalf("expiresIn = %d, want 600", begin.ExpiresIn)
 	}
-	if want := "https://skins.example.test/link?code=" + begin.Code; begin.URL != want {
+	// The page a player confirms the code on is the website's own address,
+	// and the API is a prefix on the distribution server: the two are never
+	// the same address.
+	if want := "https://nebula.example.test/link?code=" + begin.Code; begin.URL != want {
 		t.Fatalf("url = %q, want %q", begin.URL, want)
 	}
 
@@ -532,5 +535,121 @@ func TestTheLinkCodeIsFoundByItsCode(t *testing.T) {
 	}
 	if byCode.Minecraft != minecraft {
 		t.Fatalf("the attempt names %s, want %s", byCode.Minecraft.String(), minecraft.String())
+	}
+}
+
+// TestTwoConfirmsOfOneCodeMakeOneUser is the race at the HTTP surface: two
+// confirmations of one attempt arrive at once, exactly one answers, and the
+// database holds one user — the attempt is one use of one state, whatever the
+// timing is.
+func TestTwoConfirmsOfOneCodeMakeOneUser(t *testing.T) {
+	harness := newHarness(t)
+	minecraft := randomUUID(t)
+	harness.site.set(siteauth.Verified{MinecraftUUID: minecraft, DisplayName: "Kirill"})
+
+	started := harness.request(t, http.MethodPost, "/v1/link/start", map[string]any{
+		"minecraftUuid": minecraft.String(),
+		"name":          "Kirill",
+		"return":        "http://127.0.0.1:51234/nebula",
+	}, nil)
+	wantStatus(t, started, http.StatusCreated)
+	begin := decodeBody[linkStartResponse](t, started)
+
+	const callers = 2
+	statuses := make([]int, callers)
+	var wait sync.WaitGroup
+	for index := 0; index < callers; index++ {
+		wait.Add(1)
+		go func(slot int) {
+			defer wait.Done()
+			answer := harness.request(t, http.MethodPost, "/v1/link/confirm",
+				map[string]any{"code": begin.Code}, nil, siteCookie("site-session-1"))
+			statuses[slot] = answer.Code
+		}(index)
+	}
+	wait.Wait()
+
+	confirmed := 0
+	for _, status := range statuses {
+		switch status {
+		case http.StatusOK:
+			confirmed++
+		case http.StatusConflict, http.StatusGone:
+			// The attempt was already confirmed or already over: both are
+			// refusals, and neither is a second user.
+		default:
+			t.Fatalf("a confirmation answered %d", status)
+		}
+	}
+	if confirmed != 1 {
+		t.Fatalf("%d confirmations answered 200, want 1", confirmed)
+	}
+
+	var users int
+	if err := harness.database.SQL().QueryRow(
+		`SELECT COUNT(*) FROM users WHERE minecraft_uuid = ?`, minecraft[:]).Scan(&users); err != nil {
+		t.Fatalf("count the users: %v", err)
+	}
+	if users != 1 {
+		t.Fatalf("the database holds %d users, want 1", users)
+	}
+
+	polled := harness.get(t, "/v1/link/"+begin.State, nil)
+	wantStatus(t, polled, http.StatusOK)
+	answer := decodeBody[linkPollResponse](t, polled)
+	if answer.Status != "confirmed" || answer.Tokens == nil {
+		t.Fatalf("unexpected poll: %+v", answer)
+	}
+	gone := harness.get(t, "/v1/link/"+begin.State, nil)
+	wantStatus(t, gone, http.StatusGone)
+}
+
+// TestAConfirmAfterThePairIsHandedOutIsOver is the replay the other way
+// round: once the launcher has claimed the pair, the attempt is over, and a
+// confirmation that arrives after it mints nothing.
+func TestAConfirmAfterThePairIsHandedOutIsOver(t *testing.T) {
+	harness := newHarness(t)
+	minecraft := randomUUID(t)
+	harness.site.set(siteauth.Verified{MinecraftUUID: minecraft, DisplayName: "Kirill"})
+
+	started := harness.request(t, http.MethodPost, "/v1/link/start", map[string]any{
+		"minecraftUuid": minecraft.String(),
+		"name":          "Kirill",
+		"return":        "http://127.0.0.1:51234/nebula",
+	}, nil)
+	wantStatus(t, started, http.StatusCreated)
+	begin := decodeBody[linkStartResponse](t, started)
+
+	confirmed := harness.request(t, http.MethodPost, "/v1/link/confirm",
+		map[string]any{"code": begin.Code}, nil, siteCookie("site-session-1"))
+	wantStatus(t, confirmed, http.StatusOK)
+	first := decodeBody[linkConfirmResponse](t, confirmed)
+
+	polled := harness.get(t, "/v1/link/"+begin.State, nil)
+	wantStatus(t, polled, http.StatusOK)
+	pair := decodeBody[linkPollResponse](t, polled)
+	if pair.Tokens == nil || pair.User == nil || pair.User.UUID != first.NebulaUUID {
+		t.Fatalf("unexpected pair: %+v", pair)
+	}
+
+	after := harness.request(t, http.MethodPost, "/v1/link/confirm",
+		map[string]any{"code": begin.Code}, nil, siteCookie("site-session-1"))
+	wantStatus(t, after, http.StatusGone)
+	if code := errorCode(t, after); code != "code_expired" {
+		t.Fatalf("error = %q, want code_expired", code)
+	}
+	again := harness.get(t, "/v1/link/"+begin.State, nil)
+	wantStatus(t, again, http.StatusGone)
+
+	// The pair that was handed out is the only one.
+	var families int
+	if err := harness.database.SQL().QueryRow(
+		`SELECT COUNT(DISTINCT tokens.family) FROM tokens
+		 JOIN users ON users.id = tokens.user_id
+		 WHERE users.minecraft_uuid = ?`, minecraft[:]).Scan(&families); err != nil {
+		t.Fatalf("count the families: %v", err)
+	}
+	if families != 1 {
+		t.Fatalf("the account has %d token families, want 1", families)
 	}
 }

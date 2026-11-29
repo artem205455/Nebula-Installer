@@ -21,7 +21,7 @@ library. The launcher does all of that, and updates the client itself.
 +-----------------------------------------------------------------+
 ```
 
-Five screens, nothing else:
+Five screens for the installation, and one for verification:
 
 1. **splash** — the mark alone on the dark surface while the backend answers, then
    a fade into the first screen. It reports no progress, because none exists yet.
@@ -34,6 +34,10 @@ Five screens, nothing else:
 5. **done / error** — "Готово" with Logs, Play (only when the backend confirms a
    launcher it can start) and Close; failures show a plain message with the log
    one click away and a way back to retry.
+6. **verification** — `Проверка`: the repository's own checks, run from the
+   window. The plan is `scripts/verify-locally.ps1 -Plan`, a run is the script
+   itself, and every step shows the script's own PASS, FAIL or SKIP. A step that
+   did not run is never drawn as passed.
 
 ## What works today
 
@@ -54,6 +58,7 @@ Five screens, nothing else:
 | Inspection, diagnostics and repair | `internal/installer` |
 | Removal, the Apps & features entry, deferred self-deletion | `internal/installer`, `internal/uninstall` |
 | Installer self-update with a verified download | `internal/selfupdate`, `internal/releaseserve` |
+| The repository's checks, run from the window | `scripts/verify-locally.ps1`, `internal/localcheck` |
 | The Windows icon, generated from the mark and verified inside the EXE | `cmd/nebula-brandicon`, `internal/brandicon` |
 | Optional AES-256-GCM sealed packages | `internal/cryptogcm` |
 | Release packing, signing and verification tool | `cmd/nebula-release`, `internal/pack` |
@@ -75,6 +80,7 @@ no button without a handler.
 | Repair | `installer.Repair` runs the installation again with one precondition: the folder must already hold something that belongs to Nebula. Progress, cancellation and errors are the installation's own. |
 | Remove | `installer.Uninstall` deletes the shortcuts, the Apps & features entry and the files, and refuses a folder with no trace of Nebula so a mistyped path cannot empty a drive. The dialog offers to keep the installation files; the launcher's settings live outside that folder and are never touched either way. |
 | Installer update | `selfupdate.Check` reads `/installer/stable/installer-info.json` from the distribution server; the update button downloads the published installer, verifies its SHA-256 and starts it. |
+| Verification | `scripts/verify-locally.ps1` runs what the workflows run without spending Actions minutes — `go mod tidy`, `go vet`, `go test`, the server build, the Wails builds, the skins tests when `SKINS_TEST_DSN` is set, `govulncheck` and `gitleaks`. The window asks the script for its plan, runs the script and streams its output; a step that did not run is shown as skipped, never as passed. |
 
 The installer never replaces its own running executable: Windows refuses that,
 and a half-written installer is worse than an old one. The verified file is
@@ -155,7 +161,7 @@ These are integration points, deliberately isolated:
 ├── app.go                       UI boundary: bound methods, events, state
 ├── wails.json                   Wails project config (no Node build step)
 ├── frontend/dist/               Hand written HTML/CSS/JS, embedded as is
-│   ├── index.html               Splash, welcome, settings, installing, done, error
+│   ├── index.html               Splash, welcome, settings, installing, done, error, verification
 │   ├── styles.css               Dark graphite surface, the site's blue accents
 │   ├── app.js                   Bindings, events, i18n (ru/en), design mock
 │   └── logo.png                 The Nebula mark, the project's own file as it is
@@ -166,6 +172,7 @@ These are integration points, deliberately isolated:
 │   ├── download/                HTTPS download, retries, progress
 │   ├── installer/               Orchestration, install record, error codes
 │   ├── keys/                    Embedded Ed25519 public keyring
+│   ├── localcheck/               The verification script, run from the window
 │   ├── logx/                    Rotated log file
 │   ├── manifest/                Manifest model, validation, canonical payload
 │   ├── pack/                    Reproducible release archive
@@ -178,16 +185,18 @@ These are integration points, deliberately isolated:
 ├── cmd/nebula-release/          keygen / pack / manifest / build / verify
 ├── docs/                        Build, release, signing, manifest docs
 ├── payload/                     Input for the launcher archive
+├── scripts/verify-locally.ps1   The checks the Verification screen runs
 └── .github/workflows/           CI and release pipelines
 ```
 
 ## Build
 
-Requirements: Go 1.22+, the Wails v2 CLI, WebView2 runtime on the target machine.
-No Node.js: the frontend is plain files in `frontend/dist`, already embedded.
+Requirements: Go 1.25.13+, the Wails v2 CLI (`v2.17.1`), WebView2 runtime on the
+target machine. No Node.js: the frontend is plain files in `frontend/dist`,
+already embedded.
 
 ```bash
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
 go mod tidy
 
 go test ./internal/... ./cmd/...   # unit + integration tests, no network needed

@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 const (
 	EnvListen           = "SKINS_LISTEN"
 	EnvPublicBaseURL    = "SKINS_PUBLIC_BASE_URL"
+	EnvSiteURL          = "SKINS_SITE_URL"
 	EnvDSN              = "SKINS_DSN"
 	EnvStorageDir       = "SKINS_STORAGE_DIR"
 	EnvLogDebug         = "SKINS_LOG_DEBUG"
@@ -33,12 +35,22 @@ const (
 	EnvAllowPlainHTTP   = "SKINS_ALLOW_PLAIN_HTTP"
 	EnvMigrate          = "SKINS_MIGRATE"
 	EnvTrustedProxies   = "SKINS_TRUSTED_PROXIES"
+	EnvOwnerUUID        = "SKINS_OWNER_NEBULA_UUID"
 )
 
 // Defaults, which are the production values of docs/CONTRACT-SKINS.md §5.
+//
+// DefaultPublicBaseURL is the API's address as clients use it: the distribution
+// server's own public address plus the prefix that server publishes the API
+// under. The API therefore has no host, no port and no certificate of its own,
+// and no DNS record is added for it.
 const (
-	DefaultListen            = "127.0.0.1:39082"
-	DefaultPublicBaseURL     = "https://skins.nebula.xyz.ci"
+	// DefaultListen is the API's own loopback port. 39079 answers the
+	// releases, 39080 and 39081 the two component instances and 39082 is the
+	// website (WEB_LISTEN) of the same deployment, so the API takes the next
+	// one: a service must not bind a port the website already binds.
+	DefaultListen            = "127.0.0.1:39083"
+	DefaultPublicBaseURL     = "https://installer.nebula.xyz.ci:39079/api/skins"
 	DefaultStorageDir        = "/var/lib/nebula-skins"
 	DefaultShutdownTimeout   = 25 * time.Second
 	DefaultDBMaxOpen         = 10
@@ -51,12 +63,23 @@ const (
 	DefaultTrustedProxies = "127.0.0.0/8,::1/128"
 )
 
+// DefaultSiteURL is the website, which is where a player confirms a linking
+// code. The API's address is not a page, so the URL a linking attempt answers
+// with is built from this one and never from DefaultPublicBaseURL.
+const DefaultSiteURL = "https://nebula.xyz.ci"
+
 // Config is one resolved configuration.
 type Config struct {
 	// Listen is the TCP address the API binds, loopback by default.
 	Listen string
-	// PublicBaseURL is the address clients and the site use.
+	// PublicBaseURL is the address clients and the site use: the distribution
+	// server's public address plus the prefix that server publishes the API
+	// under, so the API is a path on an address the product already has.
 	PublicBaseURL string
+	// SiteURL is the website's own address. A player confirms a linking code
+	// on that site, so the URL a linking attempt answers with is built from
+	// this one: the API's address is not a page.
+	SiteURL string
 	// DSN is the MySQL DSN. It is never printed.
 	DSN string
 	// StorageDir holds the skin files.
@@ -74,6 +97,10 @@ type Config struct {
 	// counted by that address, so a forged header cannot choose the window
 	// it is rate limited in.
 	TrustedProxies []netip.Prefix
+	// Owners are the Nebula UUIDs of the cape catalog's owners. It is the only
+	// source of the administrative role: no client sends one, and an instance
+	// that names none accepts no administrative call at all.
+	Owners []string
 	// Migrate applies the schema migrations at startup.
 	Migrate bool
 	// ShutdownTimeout bounds a graceful stop.
@@ -92,15 +119,21 @@ func FromEnv(version string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	owners, err := ownersEnv(EnvOwnerUUID)
+	if err != nil {
+		return Config{}, err
+	}
 	c := Config{
 		Listen:            stringEnv(EnvListen, DefaultListen),
 		PublicBaseURL:     strings.TrimRight(stringEnv(EnvPublicBaseURL, DefaultPublicBaseURL), "/"),
+		SiteURL:           strings.TrimRight(stringEnv(EnvSiteURL, DefaultSiteURL), "/"),
 		DSN:               strings.TrimSpace(os.Getenv(EnvDSN)),
 		StorageDir:        stringEnv(EnvStorageDir, DefaultStorageDir),
 		Debug:             boolEnv(EnvLogDebug, false),
 		AllowNonLoopback:  boolEnv(EnvAllowNonLoopback, false),
 		AllowPlainHTTP:    boolEnv(EnvAllowPlainHTTP, false),
 		TrustedProxies:    trusted,
+		Owners:            owners,
 		Migrate:           boolEnv(EnvMigrate, true),
 		ShutdownTimeout:   durationEnv(EnvShutdownTimeout, DefaultShutdownTimeout),
 		DBMaxOpen:         intEnv(EnvDBMaxOpen, DefaultDBMaxOpen),
@@ -143,6 +176,26 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%s must be https: no token is sent over plain http "+
 			"(set %s=1 only for local development)", EnvPublicBaseURL, EnvAllowPlainHTTP)
 	}
+	// The API is a path on the distribution server, not a host of its own, so
+	// a base address with a stray path would compose addresses no client can
+	// reach: /link, /v1/me and /v1/users/{uuid}/skin.png are appended to it.
+	if path := strings.TrimSpace(parsed.Path); path != "" && !validBasePath(path) {
+		return fmt.Errorf("%s must be a prefix a route can be appended to: %q", EnvPublicBaseURL, path)
+	}
+
+	site, err := url.Parse(c.SiteURL)
+	if err != nil || site.Host == "" {
+		return fmt.Errorf("%s is not a URL: %q", EnvSiteURL, c.SiteURL)
+	}
+	if !c.AllowPlainHTTP && !strings.EqualFold(site.Scheme, "https") {
+		return fmt.Errorf("%s must be https: the linking page is where a player confirms a code", EnvSiteURL)
+	}
+	if path := strings.TrimSpace(site.Path); path != "" && path != "/" {
+		return fmt.Errorf("%s is the website's own address without a path: the linking page is its /link", EnvSiteURL)
+	}
+	if site.RawQuery != "" || site.Fragment != "" {
+		return fmt.Errorf("%s must carry no query and no fragment", EnvSiteURL)
+	}
 
 	if strings.TrimSpace(c.StorageDir) == "" {
 		return fmt.Errorf("%s is empty: the skin files need a directory", EnvStorageDir)
@@ -167,7 +220,9 @@ func (c Config) Describe() string {
 	lines := []string{
 		"listen=" + c.Listen,
 		"publicBaseURL=" + c.PublicBaseURL,
+		"siteURL=" + c.SiteURL,
 		"trustedProxies=" + describePrefixes(c.TrustedProxies),
+		"owners=" + strconv.Itoa(len(c.Owners)),
 		"storageDir=" + c.StorageDir,
 		"dsn=" + c.RedactedDSN(),
 		"migrate=" + strconv.FormatBool(c.Migrate),
@@ -196,6 +251,43 @@ func (c Config) RedactedDSN() string {
 		credentials = credentials[:colon] + ":***"
 	}
 	return credentials + dsn[at:]
+}
+
+// uuidPattern is the 8-4-4-4-12 form a Nebula UUID is written in.
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// ownersEnv reads the Nebula UUIDs of the cape catalog's owners.
+//
+// It is the only place the administrative role is decided: no client sends one,
+// no request carries one, and an instance with an empty value accepts no
+// administrative call. A value that is not a UUID is refused at startup, so a
+// typo does not silently leave the catalog unmanageable.
+func ownersEnv(name string) ([]string, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return nil, nil
+	}
+	owners := make([]string, 0, 2)
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.ToLower(strings.TrimSpace(entry))
+		if entry == "" {
+			continue
+		}
+		if !uuidPattern.MatchString(entry) {
+			return nil, fmt.Errorf("%s holds %q, which is not a UUID", name, entry)
+		}
+		owners = append(owners, entry)
+	}
+	return owners, nil
+}
+
+// validBasePath reports whether a base URL's path is one a route can be
+// appended to: absolute, without a parent step and without a doubled slash.
+func validBasePath(path string) bool {
+	if !strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") {
+		return false
+	}
+	return !strings.Contains(path, "//") && !strings.Contains(path, "..")
 }
 
 // isLoopback reports whether a listen host never leaves the machine.

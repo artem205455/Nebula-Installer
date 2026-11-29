@@ -191,6 +191,38 @@ func (d *DB) CurrentSkin(ctx context.Context, owner int64) (Skin, error) {
 	return readSkin(ctx, d.db, "s.id = (SELECT current_skin_id FROM users WHERE id = ?)", owner)
 }
 
+// History reads the skins one user showed, newest first, up to HistoryLimit
+// rows (§4). It is what the window's history list is built from, and it is the
+// same rows pruneHistory keeps.
+func (d *DB) History(ctx context.Context, owner int64, limit int) ([]Skin, error) {
+	if limit < 1 || limit > HistoryLimit {
+		limit = HistoryLimit
+	}
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT `+skinColumns+`
+		 FROM skin_history h JOIN skins s ON s.id = h.skin_id
+		 WHERE h.user_id = ?
+		 ORDER BY h.changed_at DESC, h.id DESC
+		 LIMIT ?`, owner, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: read the skin history: %w", err)
+	}
+	defer rows.Close()
+
+	skins := make([]Skin, 0, limit)
+	for rows.Next() {
+		var skin Skin
+		if err := scanSkin(rows, &skin); err != nil {
+			return nil, fmt.Errorf("store: read a skin of the history: %w", err)
+		}
+		skins = append(skins, skin)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: read the skin history: %w", err)
+	}
+	return skins, nil
+}
+
 // skinsByID reads the skins named by these row ids.
 func (d *DB) skinsByID(ctx context.Context, ids []int64) (map[int64]Skin, error) {
 	skins := map[int64]Skin{}
