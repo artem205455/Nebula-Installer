@@ -30,68 +30,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Start local MySQL without Docker or systemd
-        shell: bash
-        run: |
-          set -euo pipefail
-          prefix="/home/container/nebula-data/tools/conda/env"
-          if [ ! -x "$prefix/bin/mysqld" ]; then
-            micromamba_bin="$(command -v micromamba || true)"
-            if [ -z "$micromamba_bin" ]; then
-              micromamba_bin="$(find /home/container/nebula-data/tools -type f -name micromamba -perm -111 -print -quit 2>/dev/null || true)"
-            fi
-            if [ -z "$micromamba_bin" ]; then
-              echo "::error::micromamba was not found; cannot provision the local MySQL test server"
-              exit 1
-            fi
-            "$micromamba_bin" install --yes --prefix "$prefix" --channel conda-forge "mysql-server=9.7.4"
-          fi
-          test -x "$prefix/bin/mysqld" || { echo "::error::MySQL server binary is missing"; exit 1; }
-
-          data="$RUNNER_TEMP/nebula-mysql-data"
-          pidfile="$RUNNER_TEMP/nebula-mysql.pid"
-          logfile="$RUNNER_TEMP/nebula-mysql.log"
-          initfile="$RUNNER_TEMP/nebula-mysql-init.sql"
-          rm -rf "$data" "$pidfile" "$logfile" "$initfile"
-          mkdir -p "$data"
-
-          "$prefix/bin/mysqld" --no-defaults --initialize-insecure \
-            --basedir="$prefix" --datadir="$data" --user="$(id -un)"
-
-          cat > "$initfile" <<'SQL'
-          CREATE DATABASE IF NOT EXISTS nebula_skins_test;
-          CREATE USER IF NOT EXISTS 'nebula'@'127.0.0.1' IDENTIFIED BY 'nebula';
-          GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'127.0.0.1';
-          FLUSH PRIVILEGES;
-          SQL
-
-          "$prefix/bin/mysqld" --no-defaults \
-            --basedir="$prefix" --datadir="$data" \
-            --port=33182 --bind-address=127.0.0.1 --mysqlx=0 \
-            --init-file="$initfile" --pid-file="$pidfile" \
-            --log-error="$logfile" --user="$(id -un)" &
-          server_pid=$!
-          printf '%s\n' "$server_pid" > "$RUNNER_TEMP/nebula-mysql-process.pid"
-
-          ready=""
-          for _ in $(seq 1 60); do
-            if grep -qi "ready for connections" "$logfile" 2>/dev/null; then
-              ready=1
-              break
-            fi
-            if ! kill -0 "$server_pid" 2>/dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          if [ -z "$ready" ]; then
-            cat "$logfile" 2>/dev/null || true
-            echo "::error::local MySQL did not become ready"
-            exit 1
-          fi
-          rm -f "$initfile"
-
-
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.25.x"
@@ -223,6 +161,69 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      - name: Start local MySQL without Docker or systemd
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="/home/container/nebula-data/tools/conda/env"
+          if [ ! -x "$prefix/bin/mysqld" ]; then
+            micromamba_bin="$(command -v micromamba || true)"
+            if [ -z "$micromamba_bin" ]; then
+              micromamba_bin="$(find /home/container/nebula-data/tools -type f -name micromamba -perm -111 -print -quit 2>/dev/null || true)"
+            fi
+            if [ -z "$micromamba_bin" ]; then
+              echo "::error::micromamba was not found; cannot provision the local MySQL test server"
+              exit 1
+            fi
+            "$micromamba_bin" install --yes --prefix "$prefix" --channel conda-forge "mysql-server=9.7.4"
+          fi
+          test -x "$prefix/bin/mysqld" || { echo "::error::MySQL server binary is missing"; exit 1; }
+
+          data="$RUNNER_TEMP/nebula-mysql-data"
+          pidfile="$RUNNER_TEMP/nebula-mysql.pid"
+          logfile="$RUNNER_TEMP/nebula-mysql.log"
+          initfile="$RUNNER_TEMP/nebula-mysql-init.sql"
+          rm -rf "$data" "$pidfile" "$logfile" "$initfile"
+          mkdir -p "$data"
+
+          "$prefix/bin/mysqld" --no-defaults --initialize-insecure \
+            --basedir="$prefix" --datadir="$data" --user="$(id -un)"
+
+          cat > "$initfile" <<'SQL'
+          CREATE DATABASE IF NOT EXISTS nebula_skins_test;
+          CREATE USER IF NOT EXISTS 'nebula'@'127.0.0.1' IDENTIFIED BY 'nebula';
+          GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'127.0.0.1';
+          FLUSH PRIVILEGES;
+          SQL
+
+          "$prefix/bin/mysqld" --no-defaults \
+            --basedir="$prefix" --datadir="$data" \
+            --port=33182 --bind-address=127.0.0.1 --mysqlx=0 \
+            --init-file="$initfile" --pid-file="$pidfile" \
+            --log-error="$logfile" --user="$(id -un)" &
+          server_pid=$!
+          printf '%s\n' "$server_pid" > "$RUNNER_TEMP/nebula-mysql-process.pid"
+
+          ready=""
+          for _ in $(seq 1 60); do
+            if grep -qi "ready for connections" "$logfile" 2>/dev/null; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if [ -z "$ready" ]; then
+            cat "$logfile" 2>/dev/null || true
+            echo "::error::local MySQL did not become ready"
+            exit 1
+          fi
+          rm -f "$initfile"
+
+
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
