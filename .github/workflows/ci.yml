@@ -152,11 +152,7 @@ jobs:
     name: skins
     runs-on: [self-hosted, linux, x64]
     env:
- feature/skins-prefix
       SKINS_TEST_DSN: "nebula:nebula@tcp(127.0.0.1:33182)/nebula_skins_test?parseTime=true&loc=UTC"
-
-      SKINS_TEST_DSN: "nebula:nebula@tcp(127.0.0.1:33183)/nebula_skins_test?parseTime=true&loc=UTC"
-       main
       SKINS_REQUIRE_DB: "1"
     steps:
       # The token this checkout keeps is not needed by any step here: the job
