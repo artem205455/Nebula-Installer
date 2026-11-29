@@ -78,6 +78,55 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// historySkinJSON is one skin of the caller's history: the skin itself, and
+// whether it is the one the user shows now.
+type historySkinJSON struct {
+	skinJSON
+	Current bool `json:"current"`
+}
+
+// historyJSON is the body of GET /v1/me/skins.
+type historyJSON struct {
+	Skins []historySkinJSON `json:"skins"`
+}
+
+// handleMySkins answers GET /v1/me/skins: the caller's last HistoryLimit
+// skins, newest first, with the current one marked.
+//
+// It is additive to §6 and changes no existing route, so a client that does
+// not know it keeps working: the window's history list is the only reader.
+func (s *Server) handleMySkins(w http.ResponseWriter, r *http.Request) {
+	if !allowed(w, r, http.MethodGet) {
+		return
+	}
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return
+	}
+	current, currentErr := s.db.CurrentSkin(r.Context(), auth.User.ID)
+	hasCurrent := currentErr == nil
+	if currentErr != nil && !errors.Is(currentErr, store.ErrNotFound) {
+		s.fail(w, r, currentErr)
+		return
+	}
+	skins, err := s.db.History(r.Context(), auth.User.ID, store.HistoryLimit)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+
+	owner := auth.User.NebulaUUID.String()
+	items := make([]historySkinJSON, 0, len(skins))
+	for _, skin := range skins {
+		items = append(items, historySkinJSON{
+			skinJSON: s.renderSkin(owner, skin),
+			Current:  hasCurrent && skin.ID == current.ID,
+		})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, historyJSON{Skins: items})
+}
+
 // handleLogout revokes the access token and its family (§6.5, §7), and answers
 // 204 with no body.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

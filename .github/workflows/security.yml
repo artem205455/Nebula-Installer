@@ -1,0 +1,79 @@
+name: Security
+
+# Two scanners on the repository that holds the deployed service, its token and
+# its database. They run here because this is the only place they can run at
+# all: there is no shell on the machine the change was written on, and these
+# two actions are the tools themselves, so their answer is a check on this
+# commit rather than a claim in a report.
+#
+# gitleaks reads the **whole** history (fetch-depth: 0), not the last commit:
+# a secret that was deleted from a file is still in the history, and that is
+# exactly what this job is for. Its answer names the rule, the file and the
+# commit; a finding is a failed check, and nothing is rewritten or revoked
+# here.
+#
+# govulncheck reads the Go module graph — the transitive modules, not only
+# the ones named in go.mod — and reports the vulnerabilities the code
+# actually reaches. The GUI package at the root needs GTK to load, so the two
+# packages that matter for the service are asked for separately.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gitleaks:
+    name: gitleaks
+    runs-on: [self-hosted, linux, x64]
+    # The action lists the pull request's own commits to scan them, which is a
+    # read of `pull-requests`; it writes nothing. Without it the scan fails
+    # with 403 rather than answering, which is what the first run taught.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Every commit, not the tip: a removed secret is still there.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  govulncheck:
+    name: govulncheck
+    runs-on: [self-hosted, linux, x64]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.25.x"
+
+      # The scanner needs the module graph, and this repository carries no
+      # go.sum: the same resolution the `test` job does.
+      - name: Resolve modules
+        run: go mod tidy
+
+      # A pinned scanner, not @latest: the newest x/vuln needs Go 1.26, and
+      # this project is Go 1.22 (Forge 1.8.9's toolchain is not this one).
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.3
+
+      - name: The installer, the server and their dependencies
+        run: govulncheck ./internal/...
+
+      - name: The Skins API and its dependencies
+        run: govulncheck ./skins/...
