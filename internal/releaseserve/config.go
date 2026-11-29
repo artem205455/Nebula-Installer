@@ -43,7 +43,7 @@ type Config struct {
 	// process, so the two names can share one deployment.
 	SiteURL string
 	// SkinsURL is the address of the Nebula Skins service this server
-	// publishes under SkinsPrefix, e.g. "http://127.0.0.1:39082". It is the
+	// publishes under SkinsPrefix, e.g. "http://127.0.0.1:39083". It is the
 	// service's own loopback listener: the service is not given a host, a port
 	// or a certificate of its own, and an empty value means it is not placed
 	// here — the prefix then answers 503 with a message that says so.
@@ -167,7 +167,7 @@ func (c Config) ValidateSkins() error {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Host == "" {
 		return newError(CodeSkinsNotConfigured,
-			"SKINS_URL must be the service's address, e.g. http://127.0.0.1:39082, got "+strconv.Quote(raw), err)
+			"SKINS_URL must be the service's address, e.g. http://127.0.0.1:39083, got "+strconv.Quote(raw), err)
 	}
 	if !strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https") {
 		return newError(CodeSkinsNotConfigured,

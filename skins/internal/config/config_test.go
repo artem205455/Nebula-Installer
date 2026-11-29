@@ -125,11 +125,11 @@ func TestFromEnvWritesAMappedRangeInFourBytes(t *testing.T) {
 }
 
 func TestFromEnvRefusesANonLoopbackListener(t *testing.T) {
-	setEnv(t, map[string]string{EnvDSN: goodDSN, EnvListen: "0.0.0.0:39082"})
+	setEnv(t, map[string]string{EnvDSN: goodDSN, EnvListen: "0.0.0.0:39083"})
 	if _, err := FromEnv("test"); err == nil {
 		t.Fatal("a public listen address must be refused without SKINS_ALLOW_NON_LOOPBACK")
 	}
-	setEnv(t, map[string]string{EnvDSN: goodDSN, EnvListen: "0.0.0.0:39082", EnvAllowNonLoopback: "1"})
+	setEnv(t, map[string]string{EnvDSN: goodDSN, EnvListen: "0.0.0.0:39083", EnvAllowNonLoopback: "1"})
 	if _, err := FromEnv("test"); err != nil {
 		t.Fatalf("FromEnv: %v", err)
 	}
@@ -235,5 +235,15 @@ func TestTheAddressesAreTheOnesTheProductAlreadyHas(t *testing.T) {
 	setEnv(t, map[string]string{EnvDSN: goodDSN, EnvSiteURL: "http://nebula.xyz.ci", EnvAllowPlainHTTP: "1"})
 	if _, err := FromEnv("test"); err != nil {
 		t.Fatalf("a plain http site address is allowed for local development: %v", err)
+	}
+}
+
+// TestTheListenPortIsTheOneAfterTheWebsite pins the port the API binds. The
+// distribution server's website listener takes 39082 on the same machine, so a
+// service that bound it would refuse to start there; 39083 is the next loopback
+// port, and 39079 stays the only public one.
+func TestTheListenPortIsTheOneAfterTheWebsite(t *testing.T) {
+	if got, want := DefaultListen, "127.0.0.1:39083"; got != want {
+		t.Fatalf("DefaultListen = %q, want %q: 39082 is the website's", got, want)
 	}
 }

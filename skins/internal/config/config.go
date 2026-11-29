@@ -45,7 +45,11 @@ const (
 // under. The API therefore has no host, no port and no certificate of its own,
 // and no DNS record is added for it.
 const (
-	DefaultListen            = "127.0.0.1:39082"
+	// DefaultListen is the API's own loopback port. 39079 answers the
+	// releases, 39080 and 39081 the two component instances and 39082 is the
+	// website (WEB_LISTEN) of the same deployment, so the API takes the next
+	// one: a service must not bind a port the website already binds.
+	DefaultListen            = "127.0.0.1:39083"
 	DefaultPublicBaseURL     = "https://installer.nebula.xyz.ci:39079/api/skins"
 	DefaultStorageDir        = "/var/lib/nebula-skins"
 	DefaultShutdownTimeout   = 25 * time.Second

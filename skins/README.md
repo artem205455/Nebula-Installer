@@ -9,7 +9,7 @@ It is a **separate process** inside this repository, with its own MySQL and its
 own skin files, and it is published **behind** `nebula-server`: that server
 already owns the product's public address, so the API answers as a path on it —
 `<PUBLIC_BASE_URL>/api/skins/...` — and `nebula-server` passes the request to
-`127.0.0.1:39082` with the prefix removed. No host, no port and no certificate
+`127.0.0.1:39083` with the prefix removed. No host, no port and no certificate
 is added for it, and no DNS record changes.
 
 ```
@@ -69,7 +69,7 @@ polls late is told the attempt is over rather than that it never existed.
 
 ## Behind the reverse proxy
 
-The API binds `127.0.0.1:39082` and `nebula-server` publishes it, so the peer
+The API binds `127.0.0.1:39083` and `nebula-server` publishes it, so the peer
 of every request is the proxy and not the client. That server appends the
 client's own address to `X-Forwarded-For`, so the chain is `client, 127.0.0.1`,
 and the client is what a limit is counted against. A rate limit is counted
@@ -150,12 +150,13 @@ cp skins/skins.env.example skins/.env    # fill in SKINS_DSN; nothing else is a 
 docker compose -f skins/docker-compose.yml up -d mysql
 go run ./skins/cmd/nebula-skins -print-config   # what the service resolved, without the password
 go run ./skins/cmd/nebula-skins
-curl -s http://127.0.0.1:39082/healthz | python3 -m json.tool
+curl -s http://127.0.0.1:39083/healthz | python3 -m json.tool
 ```
 
 `http://` on the loopback is the local case; a deployed service publishes
-`https://skins.nebula.xyz.ci` through a reverse proxy, and the API itself
-binds `127.0.0.1:39082` and never a public interface (`SKINS_ALLOW_NON_LOOPBACK`
+`https://installer.nebula.xyz.ci:39079/api/skins` through `nebula-server`,
+which answers that path on the address the product already has, and the API itself
+binds `127.0.0.1:39083` and never a public interface (`SKINS_ALLOW_NON_LOOPBACK`
 exists only for a container reached by its own proxy).
 
 Stop it with `Ctrl+C`: the process drains the requests in flight, stops the
@@ -218,5 +219,5 @@ The binary is static and single-process. Its container healthcheck can use the
 binary itself, without `curl`:
 
 ```bash
-nebula-skins -healthcheck http://127.0.0.1:39082/healthz
+nebula-skins -healthcheck http://127.0.0.1:39083/healthz
 ```

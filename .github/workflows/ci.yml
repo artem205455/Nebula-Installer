@@ -152,7 +152,11 @@ jobs:
     name: skins
     runs-on: [self-hosted, linux, x64]
     env:
+ feature/skins-prefix
       SKINS_TEST_DSN: "nebula:nebula@tcp(127.0.0.1:33182)/nebula_skins_test?parseTime=true&loc=UTC"
+
+      SKINS_TEST_DSN: "nebula:nebula@tcp(127.0.0.1:33183)/nebula_skins_test?parseTime=true&loc=UTC"
+       main
       SKINS_REQUIRE_DB: "1"
     steps:
       # The token this checkout keeps is not needed by any step here: the job
@@ -199,7 +203,11 @@ jobs:
 
           "$prefix/bin/mysqld" --no-defaults \
             --basedir="$prefix" --datadir="$data" \
+ feature/skins-prefix
             --port=33182 --bind-address=127.0.0.1 --mysqlx=0 \
+
+            --port=33183 --bind-address=127.0.0.1 --mysqlx=0 \
+main
             --init-file="$initfile" --pid-file="$pidfile" \
             --log-error="$logfile" --user="$(id -un)" &
           server_pid=$!
@@ -266,12 +274,12 @@ jobs:
           set -euo pipefail
           storage="$(mktemp -d)"
           SKINS_DSN="${SKINS_TEST_DSN}" SKINS_STORAGE_DIR="$storage" \
-            SKINS_LISTEN=127.0.0.1:39082 SKINS_MIGRATE=1 \
+            SKINS_LISTEN=127.0.0.1:39083 SKINS_MIGRATE=1 \
             /tmp/nebula-skins >"$storage/service.log" 2>&1 &
           pid=$!
           ready=""
           for _ in $(seq 1 40); do
-            if /tmp/nebula-skins -healthcheck http://127.0.0.1:39082/healthz; then
+            if /tmp/nebula-skins -healthcheck http://127.0.0.1:39083/healthz; then
               ready=1
               break
             fi
