@@ -39,7 +39,10 @@ func TestNonWindowsBuildsAreLeftAlone(t *testing.T) {
 // TestThisBuildIsSupported is the one assertion about the binary being tested:
 // CI runs on linux/amd64, which Check deliberately allows.
 func TestThisBuildIsSupported(t *testing.T) {
-	if runtime.GOOS == "windows" && err := Supported(); err != nil {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	if err := Supported(); err != nil {
 		t.Fatalf("this Windows build is not one the product supports: %v", err)
 	}
 }
