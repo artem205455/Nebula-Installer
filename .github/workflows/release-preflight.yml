@@ -1,0 +1,181 @@
+name: Release preflight
+
+# Everything the release does, except publishing it.
+#
+# `release.yml` builds the installer, checks that its manifest address and its
+# version match the tag, signs the package with the `launcher-release-1` key and
+# then publishes it. This workflow runs the same preparation and stops before
+# that last step, so a pull request proves the release configuration, the build,
+# the packaging, the manifest and the signature without touching a release.
+#
+# It cannot publish: no step here calls `gh release`, the API or an upload, and
+# it carries no release key. The signing step below generates a throwaway key for
+# this run only, exactly like the self-test in `ci.yml`, and the key never leaves
+# the runner.
+#
+# The workflow has read-only permissions, so even a mistake in it cannot write to
+# this repository, a release or an asset.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-preflight-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    name: release-preflight
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 45
+    env:
+      # The address the built installer carries. A release refuses to run
+      # without it; here it only has to be the address the build is given, and a
+      # pull request without it still exercises the rest.
+      LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # What the release configuration needs, by name and never by value: a
+      # missing variable is reported here instead of failing at publish time on a
+      # tag.
+      - name: Check the release configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "runner: $(uname -srm)"
+          echo "go: $(go version)"
+          missing=0
+          for name in LAUNCHER_MANIFEST_URL; do
+            if [ -z "${!name:-}" ]; then
+              echo "::warning::${name} is not configured; the release workflow refuses to run without it (docs/RELEASE.md)"
+              missing=1
+            else
+              echo "${name} is configured"
+            fi
+          done
+          # The installer's release is published by `release.yml`, which needs
+          # repository write access and its own token; neither is available to a
+          # pull request, and this preflight does not ask for them.
+          echo "release keys: not read by this workflow"
+          exit 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Resolve modules
+        run: go mod tidy
+
+      - name: Vet
+        run: go vet ./internal/... ./cmd/...
+
+      - name: Test
+        run: go test -race -count=1 ./internal/... ./cmd/...
+
+      # The Windows installer itself: the same `wails build` and the same icon
+      # preparation the release runs, so a build that cannot produce the EXE is
+      # caught here rather than on a tag.
+      - name: Install Wails
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
+          test -n "$version"
+          go install "github.com/wailsapp/wails/v2/cmd/wails@${version}"
+
+      - name: Build the installer
+        shell: bash
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          test -f frontend/dist/logo.png || { echo "::error::frontend/dist/logo.png is missing"; exit 1; }
+          go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
+          mkdir -p build
+          cp frontend/dist/logo.png build/appicon.png
+          ldflags="-s -w"
+          if [ -n "${LAUNCHER_MANIFEST_URL:-}" ]; then
+            ldflags="$ldflags -X github.com/nebula-client/installer/internal/config.ManifestURL=${LAUNCHER_MANIFEST_URL}"
+          fi
+          wails build -clean -platform windows/amd64 -ldflags "$ldflags"
+          exe="build/bin/NebulaInstaller.exe"
+          test -f "$exe" || { echo "::error::$exe was not produced"; exit 1; }
+          size=$(wc -c < "$exe")
+          echo "NebulaInstaller.exe is $size bytes"
+          if [ "$size" -lt 1000000 ]; then
+            echo "::error::NebulaInstaller.exe is only $size bytes"
+            exit 1
+          fi
+          sha256sum "$exe" > "$exe.sha256"
+          cat "$exe.sha256"
+          go run ./cmd/nebula-brandicon -verify-pe "$exe" -ico build/windows/icon.ico
+
+      - name: Build the distribution server
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/server
+          version="$(git rev-parse --short HEAD)"
+          GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/server/nebula-server ./cmd/nebula-server
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/server/nebula-server.exe ./cmd/nebula-server
+          test -f build/server/nebula-server
+          test -f build/server/nebula-server.exe
+
+      # The packaging and the signature the release performs, with a key
+      # generated for this run only. Nothing is downloaded and nothing is
+      # published: the package is built from a fixture, signed, and then verified
+      # against the public half of the same throwaway key.
+      - name: Pack, sign and verify with a throwaway key
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          mkdir -p "$work/launcher"
+          cp build/bin/NebulaInstaller.exe "$work/launcher/Nebula.exe"
+
+          go run ./cmd/nebula-release keygen -out "$work/keys" -key-id launcher-release-1
+
+          go run ./cmd/nebula-release build \
+            -src "$work/launcher" -out "$work/dist" \
+            -component launcher -version 0.0.0 -channel stable \
+            -base-url https://example.invalid/releases/download/launcher-stable \
+            -key "$work/keys/launcher-release-1.key" -key-id launcher-release-1
+
+          go run ./cmd/nebula-release verify \
+            -manifest "$work/dist/launcher-manifest.json" \
+            -package "$work/dist/nebula-launcher-0.0.0.zip" \
+            -pubkey "$work/keys/launcher-release-1.pub"
+
+          # The manifest describes what was built: the component, the entrypoint
+          # and the package digest beside the file.
+          grep -q '"component": "launcher"' "$work/dist/launcher-manifest.json"
+          grep -q '"entrypoint": "Nebula.exe"' "$work/dist/launcher-manifest.json"
+          sha256sum "$work/dist/nebula-launcher-0.0.0.zip" | awk '{print "package sha256: " $1}'
+          ls -la "$work/dist"
+
+          # A signature made with another key is refused: the check the release
+          # relies on is the public key, not the file name.
+          go run ./cmd/nebula-release keygen -out "$work/other" -key-id other-release-1
+          if go run ./cmd/nebula-release verify \
+               -manifest "$work/dist/launcher-manifest.json" \
+               -package "$work/dist/nebula-launcher-0.0.0.zip" \
+               -pubkey "$work/other/other-release-1.pub" >/dev/null 2>&1; then
+            echo "::error::a manifest verified with the wrong public key"
+            exit 1
+          fi
+
+      # Says what this run did not do, so a reader of the run is never left
+      # thinking a release happened.
+      - name: What this preflight did not do
+        shell: bash
+        run: |
+          echo "no release was created, no tag was moved, no asset was written,"
+          echo "and no production signing key was read by this workflow."
