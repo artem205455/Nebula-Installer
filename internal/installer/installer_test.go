@@ -171,8 +171,17 @@ func TestInstallThenReinstall(t *testing.T) {
 		t.Fatalf("last progress report = %v, want 100", percent[len(percent)-1])
 	}
 
+	// The launcher is a PE image, not text: the installer reads its machine
+	// type before it commits the tree, so the fixture is the smallest PE a
+	// launcher can be.
+	launcher, readErr := os.ReadFile(filepath.Join(target, config.DefaultEntrypoint))
+	if readErr != nil {
+		t.Fatalf("%s: %v", config.DefaultEntrypoint, readErr)
+	}
+	if !bytes.Equal(launcher, peLauncher(t, pearch.MachineAMD64)) {
+		t.Fatalf("the installed launcher is not the package's launcher")
+	}
 	for name, want := range map[string]string{
-		"Nebula.exe":          "launcher-binary",
 		"mods/nebula-hud.jar": "jar-bytes",
 		"config/nebula.toml":  "enabled = true\n",
 	} {
@@ -213,8 +222,8 @@ func TestInstallThenReinstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(restored) != "launcher-binary" {
-		t.Fatalf("reinstall did not restore the file: %q", restored)
+	if !bytes.Equal(restored, peLauncher(t, pearch.MachineAMD64)) {
+		t.Fatalf("reinstall did not restore the file: %d bytes", len(restored))
 	}
 }
 
@@ -292,9 +301,6 @@ func TestPackageWithoutEntrypointIsRejected(t *testing.T) {
 func TestA32BitLauncherIsRefusedBeforeInstall(t *testing.T) {
 	rel := newRelease(t)
 	zipPath := filepath.Join(t.TempDir(), "i386.zip")
-	if err := os.WriteFile(zipPath, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
 
 	payloadDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(payloadDir, config.DefaultEntrypoint),
@@ -455,8 +461,8 @@ func TestFolderWithLostRecordIsRepairable(t *testing.T) {
 		t.Fatalf("repair was refused: %v", err)
 	}
 	got, err := os.ReadFile(filepath.Join(target, "Nebula.exe"))
-	if err != nil || string(got) != "launcher-binary" {
-		t.Fatalf("launcher was not repaired: %q, %v", got, err)
+	if err != nil || !bytes.Equal(got, peLauncher(t, pearch.MachineAMD64)) {
+		t.Fatalf("launcher was not repaired: %d bytes, %v", len(got), err)
 	}
 }
 

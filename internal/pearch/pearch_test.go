@@ -48,7 +48,10 @@ func TestMachineReadsTheCOFFField(t *testing.T) {
 
 func TestMachineRejectsWhatIsNotAnExecutable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "plain.txt")
-	if err := os.WriteFile(path, []byte("plain text"), 0o644); err != nil {
+	// Long enough to hold the DOS header, so the refusal below is the "MZ"
+	// check and not the length check the truncated-header test covers.
+	body := []byte(strings.Repeat("plain text ", 8))
+	if err := os.WriteFile(path, body, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Machine(path); err == nil || !strings.Contains(err.Error(), "not a Windows executable") {
