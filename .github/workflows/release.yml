@@ -23,17 +23,22 @@ jobs:
   release:
     name: Build and publish the installer
     runs-on: [self-hosted, linux, x64]
+    # Publishing is a reviewable act: this environment is where the repository
+    # settings put a required reviewer, so a pushed tag waits for an approval
+    # instead of publishing on its own. It also holds the release secrets, so
+    # no other job can read them.
+    environment: release
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.22"
+          go-version: "1.25.x"
           cache: true
 
       - name: Install Wails
         shell: bash
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
 
       - name: Resolve modules
         shell: bash
@@ -115,6 +120,24 @@ jobs:
 
       # The installer itself stays in this private repository; the website serves
       # NebulaInstaller.exe, and the releases page is where it is picked from.
+      - name: Install GitHub CLI (pinned, no system install)
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="2.106.0"
+          archive="gh_${version}_linux_amd64.tar.gz"
+          archive_path="$RUNNER_TEMP/$archive"
+          install_root="$RUNNER_TEMP/gh-cli-$version"
+          url="https://github.com/cli/cli/releases/download/v${version}/${archive}"
+          curl -fsSL --retry 3 --retry-all-errors "$url" -o "$archive_path"
+          printf '%s  %s\n' "a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033" "$archive_path" | sha256sum --check -
+          mkdir -p "$install_root"
+          tar -xzf "$archive_path" -C "$install_root"
+          cli_dir="$install_root/gh_${version}_linux_amd64/bin"
+          test -x "$cli_dir/gh"
+          echo "$cli_dir" >> "$GITHUB_PATH"
+          "$cli_dir/gh" --version
+
       - name: Publish
         shell: bash
         env:

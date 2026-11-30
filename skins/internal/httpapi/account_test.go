@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"encoding/hex"
 	"net/http"
 	"strings"
 	"testing"
@@ -8,6 +10,64 @@ import (
 
 	"github.com/nebula-client/installer/skins/internal/store"
 )
+
+// TestMySkinsIsTheHistory is GET /v1/me/skins: the last skins the caller
+// showed, newest first, with the current one marked, and nothing of anybody
+// else's.
+func TestMySkinsIsTheHistory(t *testing.T) {
+	ctx := context.Background()
+	harness := newHarness(t)
+	user := harness.seedUser(t, nil)
+	session := harness.seedSession(t, user.ID)
+
+	first, _, err := harness.database.SetCurrentSkin(ctx, user.ID, store.SkinUpload{
+		SHA256: digestOf(t, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+		Bytes:  64, Width: 64, Height: 64, Model: "classic",
+	})
+	if err != nil {
+		t.Fatalf("SetCurrentSkin: %v", err)
+	}
+	second, _, err := harness.database.SetCurrentSkin(ctx, user.ID, store.SkinUpload{
+		SHA256: digestOf(t, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+		Bytes:  64, Width: 64, Height: 64, Model: "slim",
+	})
+	if err != nil {
+		t.Fatalf("SetCurrentSkin: %v", err)
+	}
+	// Another user's skin is not in this history.
+	stranger := harness.seedUser(t, nil)
+	if _, _, err := harness.database.SetCurrentSkin(ctx, stranger.ID, store.SkinUpload{
+		SHA256: digestOf(t, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
+		Bytes:  64, Width: 64, Height: 64, Model: "classic",
+	}); err != nil {
+		t.Fatalf("SetCurrentSkin: %v", err)
+	}
+
+	recorder := harness.get(t, "/v1/me/skins", bearer(session.Access))
+	wantStatus(t, recorder, http.StatusOK)
+	if got := recorder.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	answer := decodeBody[historyJSON](t, recorder)
+	if len(answer.Skins) != 2 {
+		t.Fatalf("the history holds %d skins, want 2", len(answer.Skins))
+	}
+	if answer.Skins[0].SHA256 != hex.EncodeToString(second.SHA256[:]) || !answer.Skins[0].Current {
+		t.Fatalf("the first entry is %+v, want the newest and current", answer.Skins[0])
+	}
+	if answer.Skins[1].SHA256 != hex.EncodeToString(first.SHA256[:]) || answer.Skins[1].Current {
+		t.Fatalf("the second entry is %+v, want the older one", answer.Skins[1])
+	}
+	for _, item := range answer.Skins {
+		if item.URL == "" || item.Model == "" || item.Width != 64 {
+			t.Fatalf("an entry is incomplete: %+v", item)
+		}
+	}
+
+	// The history is the caller's own: no token is no history.
+	unauthorized := harness.get(t, "/v1/me/skins", nil)
+	wantStatus(t, unauthorized, http.StatusUnauthorized)
+}
 
 // TestMeRefusesWhatIsNotAnAccessToken is §6.5: one refusal for a missing, a
 // wrong and an expired token.

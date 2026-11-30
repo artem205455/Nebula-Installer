@@ -141,9 +141,12 @@ func (s *Server) handleLinkStart(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, linkStartResponse{
-		State:     state,
-		Code:      code,
-		URL:       s.publicBaseURL + "/link?code=" + url.QueryEscape(code),
+		State: state,
+		Code:  code,
+		// The page a player confirms the code on belongs to the website:
+		// the API's own address is not a page, so the address of the API is
+		// never put here.
+		URL:       s.siteURL + "/link?code=" + url.QueryEscape(code),
 		ExpiresIn: int(store.LinkLifetime / time.Second),
 	})
 }

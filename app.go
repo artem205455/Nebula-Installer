@@ -13,6 +13,7 @@ import (
 
 	"github.com/nebula-client/installer/internal/config"
 	"github.com/nebula-client/installer/internal/installer"
+	"github.com/nebula-client/installer/internal/localcheck"
 	"github.com/nebula-client/installer/internal/logx"
 	"github.com/nebula-client/installer/internal/paths"
 	"github.com/nebula-client/installer/internal/selfupdate"
@@ -28,6 +29,12 @@ const (
 	eventError     = "install:error"
 	eventCancelled = "install:cancelled"
 	eventState     = "install:state"
+
+	// The verification screen's events. They are shared with
+	// frontend/dist/app.js, like the ones above.
+	eventVerifyLine = "verify:line"
+	eventVerifyStep = "verify:step"
+	eventVerifyDone = "verify:done"
 )
 
 // State is everything the UI needs to render, in one object, so a reload can
@@ -61,6 +68,12 @@ type ErrorPayload struct {
 	Message string `json:"message"`
 }
 
+// VerifyLine is one line of the verification script's output, sent to the
+// window as the script prints it.
+type VerifyLine struct {
+	Text string `json:"text"`
+}
+
 // App is the Wails bound object. Every exported method becomes callable from
 // JavaScript as window.go.main.App.<Method>.
 type App struct {
@@ -78,6 +91,12 @@ type App struct {
 	// instead of a download address handed in from the frontend, so the window
 	// can never point the installer at an arbitrary file.
 	update *selfupdate.Info
+	// verifier runs the repository's own verification script. It is created at
+	// startup and replaced when the user points the window at another folder.
+	verifier *localcheck.Runner
+	// verifying is set while a verification run is in flight, so a second
+	// click cannot start a second run over the same build cache.
+	verifying bool
 }
 
 // NewApp constructs the application object.
@@ -111,6 +130,15 @@ func (a *App) startup(ctx context.Context) {
 	a.state.ManifestURL = config.ManifestURL
 	a.mu.Unlock()
 
+	// The verification script is looked for once, beside the executable and
+	// above the working directory; the screen can point at another folder.
+	a.verifier = localcheck.NewRunner(localcheck.Discover(), a.logger)
+	if setup := a.verifier.Setup(); setup.Found {
+		a.logger.Printf("verify: script=%s root=%s", setup.Script, setup.Root)
+	} else {
+		a.logger.Printf("verify: %s", setup.Reason)
+	}
+
 	a.refreshInstalled()
 
 	// A previous run that was killed by a power cut can leave a staging folder
@@ -127,9 +155,15 @@ func (a *App) shutdown(context.Context) {
 	a.mu.Lock()
 	a.closing = true
 	cancel := a.cancel
+	verifier := a.verifier
 	a.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	// A verification still running is a PowerShell process with tools of its
+	// own; it is stopped with the window that asked for it.
+	if verifier != nil {
+		verifier.Stop()
 	}
 	a.logger.Printf("shutdown")
 	_ = a.logger.Close()
@@ -501,6 +535,157 @@ func (a *App) ApplyInstallerUpdate() (string, error) {
 // because a check that hangs must not leave the maintenance screen waiting.
 func (a *App) updateClient() *http.Client {
 	return &http.Client{Timeout: 60 * time.Second}
+}
+
+// verifierFor is the runner the verification screen is talking to. It is
+// assembled at startup; asking for it before that only happens in a test build,
+// and then the script is looked for the same way.
+func (a *App) verifierFor() *localcheck.Runner {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.verifier == nil {
+		a.verifier = localcheck.NewRunner(localcheck.Discover(), a.logger)
+	}
+	return a.verifier
+}
+
+// VerifySetup reports where the repository's verification script is. The window
+// asks once per visit, and again after the user points at another folder.
+func (a *App) VerifySetup() localcheck.Setup {
+	return a.verifierFor().Setup()
+}
+
+// VerifyRunning reports whether a verification is in flight, so a reloaded
+// window shows the run instead of pretending nothing is happening.
+func (a *App) VerifyRunning() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.verifying
+}
+
+// VerifyPlan asks the script for its own step list. The screen shows what the
+// script says, so a step added to the script appears in the window without a
+// second list to keep in step.
+func (a *App) VerifyPlan() (*localcheck.Plan, error) {
+	setup := a.VerifySetup()
+	if !setup.Found {
+		return nil, errors.New(setup.Reason)
+	}
+	plan, err := localcheck.ReadPlan(a.ctx, setup)
+	if err != nil {
+		a.logger.Printf("verify plan failed: %v", err)
+		return nil, err
+	}
+	a.logger.Printf("verify plan: %d steps in %s", len(plan.Steps), setup.Script)
+	return plan, nil
+}
+
+// VerifyRun starts one step, or every step when id is empty, and returns at
+// once: true says the run started, and every line and every outcome then
+// arrives as a verify:* event.
+func (a *App) VerifyRun(id string) (bool, error) {
+	a.mu.Lock()
+	verifier := a.verifier
+	if verifier == nil {
+		verifier = localcheck.NewRunner(localcheck.Discover(), a.logger)
+		a.verifier = verifier
+	}
+	if a.verifying {
+		a.mu.Unlock()
+		return false, localcheck.ErrBusy
+	}
+	setup := verifier.Setup()
+	if !setup.Found {
+		a.mu.Unlock()
+		return false, errors.New(setup.Reason)
+	}
+	// Claim the slot while the lock is still held: two clicks arriving at the
+	// same time must not both start a run.
+	a.verifying = true
+	ctx := a.ctx
+	a.mu.Unlock()
+
+	go a.runVerification(ctx, verifier, strings.TrimSpace(id))
+	return true, nil
+}
+
+// runVerification is the goroutine behind VerifyRun. Every line is written to
+// the installer's log as well, so a failed check can still be read after the
+// window is closed.
+func (a *App) runVerification(ctx context.Context, verifier *localcheck.Runner, id string) {
+	res, err := verifier.Run(ctx, id,
+		func(line string) {
+			a.logger.Printf("verify: %s", line)
+			a.emit(eventVerifyLine, VerifyLine{Text: line})
+		},
+		func(step localcheck.StepResult) {
+			a.emit(eventVerifyStep, step)
+		})
+
+	a.mu.Lock()
+	a.verifying = false
+	a.mu.Unlock()
+
+	if err != nil {
+		if res.Error == "" {
+			res.Error = err.Error()
+		}
+		a.logger.Printf("verify: run failed: %v", err)
+	}
+	a.emit(eventVerifyDone, res)
+}
+
+// VerifyStop asks the running verification to stop. The run reports its own
+// ending as verify:done, with the step it interrupted marked as stopped.
+func (a *App) VerifyStop() {
+	a.mu.Lock()
+	verifier := a.verifier
+	a.mu.Unlock()
+	if verifier != nil {
+		verifier.Stop()
+	}
+}
+
+// VerifyPickRoot lets the user point the window at the folder that holds the
+// three repositories, for a build that was not started from a checkout.
+func (a *App) VerifyPickRoot() (localcheck.Setup, error) {
+	current := a.VerifySetup()
+	if a.VerifyRunning() {
+		return current, localcheck.ErrBusy
+	}
+
+	dir, err := wruntime.OpenDirectoryDialog(a.ctx, wruntime.OpenDialogOptions{
+		Title:                "Select the folder that holds Nebula-Installer, Nebula-Launcher and Nebula-Client",
+		DefaultDirectory:     current.Root,
+		CanCreateDirectories: false,
+	})
+	if err != nil {
+		return current, err
+	}
+	if strings.TrimSpace(dir) == "" {
+		return current, nil
+	}
+
+	setup := localcheck.Locate(dir)
+	a.mu.Lock()
+	a.verifier = localcheck.NewRunner(setup, a.logger)
+	a.mu.Unlock()
+	if setup.Found {
+		a.logger.Printf("verify: script=%s root=%s", setup.Script, setup.Root)
+	} else {
+		a.logger.Printf("verify: %s", setup.Reason)
+	}
+	return setup, nil
+}
+
+// OpenVerifyScript reveals the script in Explorer, so the same checks can be
+// run in a terminal with the command the screen prints.
+func (a *App) OpenVerifyScript() error {
+	setup := a.VerifySetup()
+	if !setup.Found {
+		return errors.New(setup.Reason)
+	}
+	return shell.OpenPath(filepath.Dir(setup.Script))
 }
 
 func (a *App) refreshInstalled() {

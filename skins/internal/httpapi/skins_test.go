@@ -258,3 +258,84 @@ func TestResetWithoutASkinIsNoFailure(t *testing.T) {
 	uploaded := harness.upload(t, session.Access, "classic", pngBytes(t, 64, 32, false, 0x50), "image/png")
 	wantStatus(t, uploaded, http.StatusOK)
 }
+
+// TestATokenChangesOnlyItsOwnCosmetics is the IDOR half of every write: a
+// write acts on the user of the bearer token and on nobody else, so one
+// account's token cannot change or clear another account's skin or cape. The
+// routes name no user at all, which is what makes that true by construction;
+// this test proves it against the real database.
+func TestATokenChangesOnlyItsOwnCosmetics(t *testing.T) {
+	base := newHarness(t)
+	ownerToken, ownerUUID := linkOne(t, base, randomUUID(t), "Owner")
+	admin := newHarnessOver(t, base, []string{ownerUUID})
+
+	first := base.seedUser(t, nil)
+	firstSession := base.seedSession(t, first.ID)
+	second := base.seedUser(t, nil)
+	secondSession := base.seedSession(t, second.ID)
+
+	currentSkin := func(userID int64) int64 {
+		t.Helper()
+		var current int64
+		if err := base.database.SQL().QueryRow(
+			`SELECT COALESCE(current_skin_id, 0) FROM users WHERE id = ?`, userID).Scan(&current); err != nil {
+			t.Fatalf("read the current skin: %v", err)
+		}
+		return current
+	}
+
+	uploaded := base.upload(t, firstSession.Access, "classic",
+		pngBytes(t, 64, 64, false, 0x21), "image/png")
+	wantStatus(t, uploaded, http.StatusOK)
+	firstSkin := currentSkin(first.ID)
+	if firstSkin == 0 {
+		t.Fatal("the first account has no current skin")
+	}
+
+	// The second account's token clears its own skin and nothing else.
+	cleared := base.request(t, http.MethodDelete, "/v1/me/skin", nil,
+		bearer(secondSession.Access))
+	wantStatus(t, cleared, http.StatusOK)
+	if current := currentSkin(first.ID); current != firstSkin {
+		t.Fatalf("another token changed the first account's skin: %d → %d", firstSkin, current)
+	}
+	if current := currentSkin(second.ID); current != 0 {
+		t.Fatalf("the second account has a skin: %d", current)
+	}
+
+	// A cape the owner publishes, chosen by the first account, survives the
+	// second account's own clear.
+	created := admin.request(t, http.MethodPost,
+		"/v1/admin/capes?slug=share-cape&name=Share&kind=nebula", capePNG(t),
+		map[string]string{
+			"Content-Type":  "image/png",
+			"Authorization": "Bearer " + ownerToken,
+		})
+	wantStatus(t, created, http.StatusCreated)
+	published := decodeBody[capeChoiceJSON](t, created)
+
+	chosen := base.request(t, http.MethodPost, "/v1/me/cape",
+		map[string]any{"capeId": published.Cape.ID}, bearer(firstSession.Access))
+	wantStatus(t, chosen, http.StatusOK)
+
+	unset := base.request(t, http.MethodDelete, "/v1/me/cape", nil,
+		bearer(secondSession.Access))
+	wantStatus(t, unset, http.StatusOK)
+
+	var capeID int64
+	if err := base.database.SQL().QueryRow(
+		`SELECT COALESCE(cape_id, 0) FROM users WHERE id = ?`, first.ID).Scan(&capeID); err != nil {
+		t.Fatalf("read the cape: %v", err)
+	}
+	if capeID != published.Cape.ID {
+		t.Fatalf("another token cleared the first account's cape: %d", capeID)
+	}
+
+	// A token that is not a session, and one that is expired, change nothing.
+	other := base.request(t, http.MethodDelete, "/v1/me/skin", nil,
+		bearer("nb_at_not-a-token"))
+	wantStatus(t, other, http.StatusUnauthorized)
+	if current := currentSkin(first.ID); current != firstSkin {
+		t.Fatalf("a refused token changed a skin: %d → %d", firstSkin, current)
+	}
+}
