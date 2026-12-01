@@ -50,6 +50,13 @@ const (
 // loopback, so no configuration is needed for a machine that runs Tor.
 const DefaultAddress = "127.0.0.1:9050"
 
+// The two variables an operator sets to choose the route: the mode, and the
+// SOCKS5 address when the daemon listens somewhere else than its default.
+const (
+	EnvMode    = "NEBULA_NET_MODE"
+	EnvAddress = "NEBULA_SOCKS5"
+)
+
 // DirectHosts are the services that never go through the proxy: Microsoft's
 // login, Xbox Live, Minecraft's own services and Mojang's metadata.
 var DirectHosts = []string{
@@ -100,6 +107,21 @@ func Normalise(mode string) (string, error) {
 	default:
 		return "", fmt.Errorf("netproxy: %q is not a network mode: use direct, tor or auto", mode)
 	}
+}
+
+// FromEnv reads the rule from the environment. getenv is os.Getenv in a build
+// and a map lookup in a test. A mode this package does not know is an error
+// rather than a silent direct route: a typo in a service file must be visible
+// at startup, not after a leak.
+func FromEnv(getenv func(string) string) (Config, error) {
+	if getenv == nil {
+		return Config{}, fmt.Errorf("netproxy: no environment to read")
+	}
+	mode, err := Normalise(getenv(EnvMode))
+	if err != nil {
+		return Config{}, err
+	}
+	return Config{Mode: mode, Address: strings.TrimSpace(getenv(EnvAddress))}, nil
 }
 
 // Dialer is a net.Dialer that follows one Config.
