@@ -307,17 +307,17 @@ func TestSignatureRejectsEveryWrongPart(t *testing.T) {
 		t.Fatal("another public key must not accept this signature")
 	}
 
-	// A signature that is not base64 at all, and one that is 64 bytes of
-	// something else, are both refused.
-	for name, broken := range map[string]string{
-		"corrupt base64": "not base64!",
-		"wrong bytes":    base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)),
-	} {
-		manifest := *signed
-		manifest.Signature = broken
-		if err := manifest.Validate(); err == nil {
-			t.Fatalf("a %s signature must be refused", name)
-		}
+	// A signature that is not base64 at all is refused when the manifest is
+	// validated, and 64 bytes of something else is refused against the payload:
+	// Validate checks the shape, verify checks the bytes.
+	malformed := *signed
+	malformed.Signature = "not base64!"
+	if err := malformed.Validate(); err == nil {
+		t.Fatal("a signature that is not base64 must be refused")
+	}
+	otherBytes := base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
+	if err := verify.Ed25519(pub, payload, otherBytes); err == nil {
+		t.Fatal("a signature of other bytes must be refused")
 	}
 
 	// The digest's case is part of neither the signed bytes nor the manifest: the
