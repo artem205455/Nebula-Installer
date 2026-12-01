@@ -133,7 +133,11 @@ func TestAutoFallsBackOnlyWhenTheProxyIsNotRunning(t *testing.T) {
 		_ = two.Close()
 		return one, nil
 	}
-	rule, err := New(Config{Mode: ModeAuto, Address: address, Timeout: time.Second, Dial: direct})
+	// The proxy is dialled the ordinary way, so a port nothing listens on is a
+	// dial that fails; the direct route is the fake above.
+	proxyRoute := (&net.Dialer{Timeout: time.Second}).DialContext
+	rule, err := New(Config{Mode: ModeAuto, Address: address, Timeout: time.Second,
+		Dial: direct, DialProxy: proxyRoute})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -144,7 +148,8 @@ func TestAutoFallsBackOnlyWhenTheProxyIsNotRunning(t *testing.T) {
 	_ = conn.Close()
 
 	// The same unreachable proxy with tor is an error: tor means tor.
-	strict, err := New(Config{Mode: ModeTor, Address: address, Timeout: time.Second, Dial: direct})
+	strict, err := New(Config{Mode: ModeTor, Address: address, Timeout: time.Second,
+		Dial: direct, DialProxy: proxyRoute})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
