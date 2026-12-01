@@ -88,14 +88,18 @@ func TestGameCosmeticsAnswersTheChosenProfile(t *testing.T) {
 		t.Fatalf("a 304 carries a body: %s", again.Body.String())
 	}
 
-	// A changed skin is a changed answer: the whole point of the route is
-	// that the Dashboard takes effect, so a new skin must not answer 304.
-	changed := pngBytes(t, 64, 64, false, 0x32)
-	wantStatus(t, h.upload(t, session.Access, "classic", changed, "image/png"), http.StatusOK)
+	// The answer follows the account: a skin removed in the Dashboard is no
+	// skin here. The removal is one call, and the upload budget of the
+	// account (one a minute) is not spent twice.
+	wantStatus(t, h.request(t, http.MethodDelete, "/v1/me/skin", nil,
+		bearer(session.Access)), http.StatusOK)
 	label := h.get(t, "/client/cosmetics?nick="+nick, map[string]string{"If-None-Match": etag})
 	wantStatus(t, label, http.StatusOK)
-	if fresh := decodeBody[gameCosmeticsJSON](t, label); fresh.SkinSHA256 == body.SkinSHA256 {
-		t.Fatal("the answer kept the skin the account no longer shows")
+	if fresh := decodeBody[gameCosmeticsJSON](t, label); fresh.SkinURL != "" {
+		t.Fatalf("the answer kept a skin the account no longer shows: %q", fresh.SkinURL)
+	}
+	if fresh := label.Header().Get("ETag"); fresh == etag {
+		t.Fatal("the changed answer carries the version of the one before it")
 	}
 }
 
@@ -166,8 +170,9 @@ func TestGameCosmeticsAnswersOnlyAMinecraftAccount(t *testing.T) {
 	h := newHarness(t)
 	nick := gameNick(t)
 	// A Nebula account has a Nebula name, and no Minecraft profile: the same
-	// word there is not the profile the game asked about.
-	seedGameUser(t, h, nick, store.AccountNebula)
+	// word there is not the profile the game asked about. Its row is the
+	// earlier release's type for an account without Minecraft.
+	seedGameUser(t, h, nick, store.AccountGuest)
 
 	resp := h.get(t, "/client/cosmetics?nick="+nick, nil)
 	wantStatus(t, resp, http.StatusNotFound)
