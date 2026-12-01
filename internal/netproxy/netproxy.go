@@ -75,8 +75,13 @@ type Config struct {
 	Address string
 	// Timeout bounds one connection, the handshake included.
 	Timeout time.Duration
-	// Dial is the direct dialer, which a test replaces.
+	// Dial is the direct route, which a test replaces.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
+	// DialProxy is the route to the proxy itself. It is separate from Dial
+	// on purpose: a test that replaces the direct route must not replace the
+	// proxy it is testing, and a proxy reached through its own rule is a loop
+	// nobody can test.
+	DialProxy func(ctx context.Context, network, address string) (net.Conn, error)
 	// Logf records the mode that answered, and never a host, a token or an
 	// address of a player's machine.
 	Logf func(format string, args ...any)
@@ -119,6 +124,9 @@ func New(cfg Config) (*Dialer, error) {
 	if cfg.Dial == nil {
 		dialer := &net.Dialer{Timeout: cfg.Timeout}
 		cfg.Dial = dialer.DialContext
+	}
+	if cfg.DialProxy == nil {
+		cfg.DialProxy = cfg.Dial
 	}
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
@@ -172,7 +180,7 @@ func (d *Dialer) throughProxy(ctx context.Context, network, address string) (net
 
 	ctx, cancel := context.WithTimeout(ctx, d.config.Timeout)
 	defer cancel()
-	conn, err := d.config.Dial(ctx, "tcp", d.config.Address)
+	conn, err := d.config.DialProxy(ctx, "tcp", d.config.Address)
 	if err != nil {
 		return nil, fmt.Errorf("netproxy: the proxy did not accept a connection: %w", err)
 	}

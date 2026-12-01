@@ -105,9 +105,10 @@ func TestTheProxyResolvesTheNameAndARefusalIsAnError(t *testing.T) {
 	}
 
 	// A proxy that answers and refuses is an error, and never a fallback,
-	// whatever the mode: a quiet fallback there is the leak.
-	refusing, _ := fakeProxy(t, 0x05)
+	// whatever the mode: a quiet fallback there is the leak. Each mode gets
+	// its own proxy, because one connection is one attempt.
 	for _, mode := range []string{ModeTor, ModeAuto} {
+		refusing, _ := fakeProxy(t, 0x05)
 		rule, err := New(Config{Mode: mode, Address: refusing, Timeout: 5 * time.Second})
 		if err != nil {
 			t.Fatalf("New: %v", err)
