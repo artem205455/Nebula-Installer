@@ -284,3 +284,63 @@ func TestPlainHTTPPolicyIsCaseInsensitiveAndIgnoresBlank(t *testing.T) {
 		t.Fatal("the port is part of the identity")
 	}
 }
+
+
+// Every way a signature can be wrong is refused, and the digest's case is not one
+// of them: the release tool writes uppercase hex and signs the normalised bytes,
+// so the same document in another case verifies and an invalid digest does not.
+func TestSignatureRejectsEveryWrongPart(t *testing.T) {
+	signed := launcherManifest()
+	pub := sign(t, signed)
+	payload, err := signed.SigningPayload()
+	if err != nil {
+		t.Fatalf("SigningPayload: %v", err)
+	}
+	if err := verify.Ed25519(pub, payload, signed.Signature); err != nil {
+		t.Fatalf("a correctly signed manifest must verify: %v", err)
+	}
+
+	// The right payload signed by another key is not this key's signature.
+	other := launcherManifest()
+	otherPub := sign(t, other)
+	if err := verify.Ed25519(otherPub, payload, signed.Signature); err == nil {
+		t.Fatal("another public key must not accept this signature")
+	}
+
+	// A signature that is not base64 at all, and one that is 64 bytes of
+	// something else, are both refused.
+	for name, broken := range map[string]string{
+		"corrupt base64": "not base64!",
+		"wrong bytes":    base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)),
+	} {
+		manifest := *signed
+		manifest.Signature = broken
+		if err := manifest.Validate(); err == nil {
+			t.Fatalf("a %s signature must be refused", name)
+		}
+	}
+
+	// The digest's case is part of neither the signed bytes nor the manifest: the
+	// canonical form is lower case, so an upper-case document signs the same and
+	// still describes the same file.
+	upper := *signed
+	upper.Package.SHA256 = strings.ToUpper(upper.Package.SHA256)
+	upperPayload, err := upper.SigningPayload()
+	if err != nil {
+		t.Fatalf("SigningPayload: %v", err)
+	}
+	if string(upperPayload) != string(payload) {
+		t.Fatal("the digest's case must not change the signed bytes")
+	}
+	upper.Signature = signed.Signature
+	if err := upper.Validate(); err != nil {
+		t.Fatalf("an upper-case digest must validate: %v", err)
+	}
+
+	// A digest that is not a SHA-256 is refused before anything is signed.
+	invalid := *signed
+	invalid.Package.SHA256 = "zz"
+	if err := invalid.ValidateContent(); err == nil {
+		t.Fatal("an invalid SHA-256 must be refused")
+	}
+}
