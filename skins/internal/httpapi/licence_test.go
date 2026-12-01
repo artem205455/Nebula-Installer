@@ -131,6 +131,15 @@ func TestLicenceSeatLimitAndTicket(t *testing.T) {
 	if code := errorCode(t, revoked); code != "licence_revoked" {
 		t.Fatalf("error = %q, want licence_revoked", code)
 	}
+
+	// The licence itself can be revoked, and the row says so afterwards.
+	wantStatus(t, h.request(t, http.MethodDelete, "/v1/licence", nil,
+		bearer(session.Access)), http.StatusNoContent)
+	after := h.get(t, "/v1/licence", bearer(session.Access))
+	wantStatus(t, after, http.StatusOK)
+	if view := decodeBody[licenceJSON](t, after); view.Status != store.LicenceRevoked {
+		t.Fatalf("the licence is %q after the revocation", view.Status)
+	}
 }
 
 func TestLicenceRoutesRefuseAnotherAccount(t *testing.T) {

@@ -150,7 +150,7 @@ func New(cfg Config) http.Handler {
 	route("/v1/logout", "POST /v1/logout", s.handleLogout)
 	// The Nebula licence: the seats of this account's devices, and the
 	// short-lived ticket a launch is verified with.
-	route("/v1/licence", "GET /v1/licence", s.handleLicence)
+	route("/v1/licence", "GET, DELETE /v1/licence", s.handleLicence)
 	route("/v1/licence/activate", "POST /v1/licence/activate", s.handleLicenceActivate)
 	route("/v1/licence/revoke", "POST /v1/licence/revoke", s.handleLicenceRevoke)
 	route("/v1/licence/ticket", "POST /v1/licence/ticket", s.handleLicenceTicket)

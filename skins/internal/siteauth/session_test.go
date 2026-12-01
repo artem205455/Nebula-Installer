@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	testSecret = "6b1c5f0e2a4d4f0b9d3a8c7e5f2b1a09"
+	testSecret = "a shared secret that only the site and this service know"
 	testUUID   = "7c9e6679-7425-40de-944b-e07b7a56f9d2"
 	testName   = "Notch"
 )

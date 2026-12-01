@@ -39,10 +39,10 @@ var ErrLicenceRevoked = errors.New("store: that licence is revoked")
 
 // Licence is one row of licences.
 type Licence struct {
-	ID int64
-	UserID int64
-	Status string
-	Seats int
+	ID        int64
+	UserID    int64
+	Status    string
+	Seats     int
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -54,11 +54,11 @@ func (l Licence) Active() bool {
 
 // Device is one activated device of a licence.
 type Device struct {
-	ID int64
-	Name string
+	ID          int64
+	Name        string
 	ActivatedAt time.Time
-	LastSeenAt *time.Time
-	RevokedAt *time.Time
+	LastSeenAt  *time.Time
+	RevokedAt   *time.Time
 }
 
 // Active reports whether this device may launch.
@@ -266,6 +266,28 @@ func (d *DB) ActiveDevice(ctx context.Context, userID int64, hash [32]byte) (Lic
 		return Licence{}, Device{}, fmt.Errorf("store: stamp the device: %w", err)
 	}
 	return licence, device, nil
+}
+
+// RevokeLicence revokes a licence with all its seats.
+//
+// It is the operator's action, and it is not the same as revoking a device: a
+// revoked licence refuses every activation and every ticket, so a machine that
+// is still activated stops launching at its next ticket.
+func (d *DB) RevokeLicence(ctx context.Context, userID int64) error {
+	result, err := d.db.ExecContext(ctx,
+		`UPDATE licences SET status = ? WHERE user_id = ? AND status = ?`,
+		LicenceRevoked, userID, LicenceActive)
+	if err != nil {
+		return fmt.Errorf("store: revoke the licence: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: revoke the licence: %w", err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // RevokeDevice revokes one seat. A device that is already revoked, or one this

@@ -71,8 +71,13 @@ type ticketResponse struct {
 	ExpiresIn int    `json:"expiresIn"`
 }
 
-// handleLicence answers GET /v1/licence: the caller's licence and its seats.
+// handleLicence answers GET /v1/licence: the caller's licence and its seats,
+// and DELETE /v1/licence: the caller gives up the licence itself.
 func (s *Server) handleLicence(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodDelete {
+		s.revokeLicence(w, r)
+		return
+	}
 	if !allowed(w, r, http.MethodGet) {
 		return
 	}
@@ -97,6 +102,29 @@ func (s *Server) handleLicence(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, licenceView(licenceRow, devices))
+}
+
+// revokeLicence answers DELETE /v1/licence: the licence is revoked with every
+// seat of it, and no ticket is issued for it afterwards.
+func (s *Server) revokeLicence(w http.ResponseWriter, r *http.Request) {
+	auth, ok := s.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if !s.allow(w, "licence:"+auth.User.NebulaUUID.String(), ruleAuth, 1) {
+		return
+	}
+	if err := s.db.RevokeLicence(r.Context(), auth.User.ID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "licence_not_found",
+				"this account holds no Nebula licence")
+			return
+		}
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleLicenceActivate answers POST /v1/licence/activate: one device takes a
@@ -201,7 +229,7 @@ func (s *Server) handleLicenceTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	licenceRow, device, err := s.db.ActiveDevice(r.Context(), auth.User.ID, hash)
+	licenceRow, _, err := s.db.ActiveDevice(r.Context(), auth.User.ID, hash)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
