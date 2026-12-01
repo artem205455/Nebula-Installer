@@ -37,6 +37,7 @@ const (
 	EnvTrustedProxies   = "SKINS_TRUSTED_PROXIES"
 	EnvOwnerUUID        = "SKINS_OWNER_NEBULA_UUID"
 	EnvSiteSecret       = "SKINS_SITE_SECRET"
+	EnvLicenceKey       = "SKINS_LICENCE_KEY"
 )
 
 // Defaults, which are the production values of docs/CONTRACT-SKINS.md §5.
@@ -91,6 +92,11 @@ type Config struct {
 	// deployment whose site does not sign one: every confirmation answers
 	// site_auth_unavailable instead of being believed.
 	SiteSecret string
+	// LicenceKey is the Ed25519 private key that signs a launch ticket
+	// (internal/licence), in base64: a 32-byte seed or the 64-byte key. An
+	// empty value is a deployment that issues no ticket, so every launch is
+	// refused; the key itself is never printed.
+	LicenceKey string
 	// DSN is the MySQL DSN. It is never printed.
 	DSN string
 	// StorageDir holds the skin files.
@@ -139,6 +145,7 @@ func FromEnv(version string) (Config, error) {
 		PublicBaseURL:     strings.TrimRight(stringEnv(EnvPublicBaseURL, DefaultPublicBaseURL), "/"),
 		SiteURL:           strings.TrimRight(stringEnv(EnvSiteURL, DefaultSiteURL), "/"),
 		SiteSecret:        strings.TrimSpace(os.Getenv(EnvSiteSecret)),
+		LicenceKey:        strings.TrimSpace(os.Getenv(EnvLicenceKey)),
 		DSN:               strings.TrimSpace(os.Getenv(EnvDSN)),
 		StorageDir:        stringEnv(EnvStorageDir, DefaultStorageDir),
 		Debug:             boolEnv(EnvLogDebug, false),
@@ -234,6 +241,7 @@ func (c Config) Describe() string {
 		"publicBaseURL=" + c.PublicBaseURL,
 		"siteURL=" + c.SiteURL,
 		"siteSecret=" + describeSecret(c.SiteSecret),
+		"licenceKey=" + describeSecret(c.LicenceKey),
 		"trustedProxies=" + describePrefixes(c.TrustedProxies),
 		"owners=" + strconv.Itoa(len(c.Owners)),
 		"storageDir=" + c.StorageDir,

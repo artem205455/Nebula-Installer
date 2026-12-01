@@ -19,6 +19,7 @@ import (
 
 	skinsconfig "github.com/nebula-client/installer/skins/internal/config"
 	"github.com/nebula-client/installer/skins/internal/health"
+	"github.com/nebula-client/installer/skins/internal/licence"
 	"github.com/nebula-client/installer/skins/internal/ratelimit"
 	"github.com/nebula-client/installer/skins/internal/siteauth"
 	"github.com/nebula-client/installer/skins/internal/storage"
@@ -59,6 +60,10 @@ type Config struct {
 	// of the administrative role, decided here and never read from a client.
 	// An empty list accepts no administrative call.
 	Owners []string
+	// Licences issues the signed launch ticket. A nil signer is a deployment
+	// that issues none: the licence routes answer licence_unavailable and no
+	// launch is verified, which is the direction a licence fails in.
+	Licences *licence.Signer
 }
 
 // Server is the state one handler holds.
@@ -74,6 +79,7 @@ type Server struct {
 	limits        *ratelimit.Limiter
 	ips           *ipResolver
 	owners        []string
+	licences      *licence.Signer
 }
 
 // New builds the service's handler: every route of §6, the contract's JSON
@@ -91,6 +97,7 @@ func New(cfg Config) http.Handler {
 		limits:        cfg.Limiter,
 		ips:           newIPResolver(cfg.TrustedProxies),
 		owners:        normalizeOwners(cfg.Owners),
+		licences:      cfg.Licences,
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()
@@ -141,6 +148,13 @@ func New(cfg Config) http.Handler {
 	route("/client/cosmetics", "GET /client/cosmetics", s.handleGameCosmetics)
 	route("/v1/tokens/refresh", "POST /v1/tokens/refresh", s.handleRefresh)
 	route("/v1/logout", "POST /v1/logout", s.handleLogout)
+	// The Nebula licence: the seats of this account's devices, and the
+	// short-lived ticket a launch is verified with.
+	route("/v1/licence", "GET /v1/licence", s.handleLicence)
+	route("/v1/licence/activate", "POST /v1/licence/activate", s.handleLicenceActivate)
+	route("/v1/licence/revoke", "POST /v1/licence/revoke", s.handleLicenceRevoke)
+	route("/v1/licence/ticket", "POST /v1/licence/ticket", s.handleLicenceTicket)
+	route("/v1/licence/key", "GET /v1/licence/key", s.handleLicenceKey)
 	route("/v1/users/{uuid}", "GET /v1/users/{uuid}", s.handleProfile)
 	route("/v1/users/{uuid}/skin.png", "GET /v1/users/{uuid}/skin.png", s.handleSkinPNG)
 	route("/v1/lookup/minecraft", "POST /v1/lookup/minecraft", s.handleLookupBatch)
