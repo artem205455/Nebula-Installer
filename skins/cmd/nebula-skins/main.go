@@ -63,12 +63,15 @@ func main() {
 	logger.Info("nebula-skins starting", "version", cfg.Version, "listen", cfg.Listen,
 		"publicBaseURL", cfg.PublicBaseURL, "storageDir", cfg.StorageDir, "dsn", cfg.RedactedDSN())
 
-	// The site's own session verifier is not part of this service yet: the
-	// site does not publish one, so a confirmation is refused with a clear
-	// configuration answer instead of believing a UUID a caller states
-	// (docs/CONTRACT-SKINS.md §2.2). No test double is reachable here.
-	var site siteauth.Provider = siteauth.Unconfigured{}
-	logger.Warn("no site session verifier is configured: POST /v1/link/confirm answers 503")
+	// The site's own backend proves its session and signs one assertion for
+	// it (internal/siteauth, docs/CONTRACT-SKINS.md §2.2). A deployment
+	// without the shared secret refuses every confirmation with
+	// site_auth_unavailable instead of believing a session it cannot verify.
+	verifier := siteauth.NewVerifier(cfg.SiteSecret, nil)
+	if !verifier.Configured() {
+		logger.Warn("SKINS_SITE_SECRET is not set: POST /v1/link/confirm answers site_auth_unavailable")
+	}
+	var site siteauth.Provider = verifier
 
 	skins, err := storage.Prepare(cfg.StorageDir)
 	if err != nil {
