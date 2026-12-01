@@ -1,20 +1,18 @@
 package netroute
 
-// The route a player chose, as a real HTTP request takes it: the transport of
-// Tor mode really goes through the SOCKS5 proxy, auto really falls back only
-// when the proxy is not running, and a route change reaches the transport the
-// downloader and the installer already use. Every server here is local, and the
-// proxy answers the request itself, so nothing depends on an upstream
-// connection or on a name that resolves twice.
+// The route a player chose, at the one place every request of the installer
+// passes: the transport the downloader, the update check and the distribution
+// server already ask for. The checks dial that transport's own DialContext against
+// a SOCKS5 proxy this file starts, so they prove the request really takes the
+// tunnel — with the name resolved by the proxy — without an upstream server and
+// without a certificate a test cannot hold.
 
 import (
 	"bufio"
 	"context"
-	"fmt"
+	"errors"
 	"io"
 	"net"
-	"net/http"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -64,6 +62,9 @@ func TestTheDirectRouteKeepsTheBrowsersProxyAndTorDoesNot(t *testing.T) {
 	if direct.Transport().Proxy == nil {
 		t.Fatal("the direct route ignores the browser's proxy")
 	}
+	if direct.Transport().DialContext != nil {
+		t.Fatal("the direct route replaces the platform's own dial")
+	}
 
 	tor, err := NewRule(netproxy.Config{Mode: netproxy.ModeTor, Address: netproxy.DefaultAddress})
 	if err != nil {
@@ -83,11 +84,10 @@ func TestTheDirectRouteKeepsTheBrowsersProxyAndTorDoesNot(t *testing.T) {
 	}
 }
 
-// socksProxy is a SOCKS5 proxy that answers the CONNECT and then the one HTTP
-// request itself. It records the name it was asked for, which is what remote DNS
-// means, and it needs no upstream server: the answer a test reads is written
-// here, so a test never depends on an address a container may resolve
-// differently.
+// socksProxy is a SOCKS5 proxy: one greeting, one CONNECT, and the name it was
+// asked for. It records the names so a check can prove that the name travelled
+// to the proxy rather than being resolved on this machine, which is what remote
+// DNS means.
 type socksProxy struct {
 	address string
 	asked   chan string
@@ -134,6 +134,8 @@ func (s *socksProxy) handle(conn net.Conn, refuse byte) {
 		return
 	}
 	if head[3] != 0x03 {
+		// Only the name form is answered: a route that resolved the name here
+		// would send an address, and this check is about a name that travels.
 		return
 	}
 	length := make([]byte, 1)
@@ -144,86 +146,25 @@ func (s *socksProxy) handle(conn net.Conn, refuse byte) {
 	if _, err := io.ReadFull(reader, label); err != nil {
 		return
 	}
-	port := make([]byte, 2)
-	if _, err := io.ReadFull(reader, port); err != nil {
+	if _, err := io.ReadFull(reader, make([]byte, 2)); err != nil {
 		return
 	}
 	s.asked <- string(label)
+	reply := byte(0x00)
 	if refuse != 0x00 {
-		_, _ = conn.Write([]byte{0x05, refuse, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
-		return
+		reply = refuse
 	}
-	if _, err := conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}); err != nil {
-		return
-	}
-
-	// The request's head, and none of its body: every request this test makes
-	// is a GET.
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			return
-		}
-		if line == "\r\n" || line == "\n" {
-			break
-		}
-	}
-	const body = "nebula"
-	// The answer names the port that was asked for, so a test can see that the
-	// tunnel carried the request that was made.
-	asked := strconv.Itoa(int(port[0])<<8 | int(port[1]))
-	answer := fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n"+
-		"X-Proxy-Resolved: %s\r\n\r\n%s", len(body), asked, body)
-	_, _ = conn.Write([]byte(answer))
+	_, _ = conn.Write([]byte{0x05, reply, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 }
 
-// oneShotServer answers exactly one HTTP request, for the route that has no
-// proxy: it is the direct connection auto falls back to.
-func oneShotServer(t *testing.T) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-		reader := bufio.NewReader(conn)
-		for {
-			line, err := reader.ReadString('\n')
-			if err != nil {
-				return
-			}
-			if line == "\r\n" || line == "\n" {
-				break
-			}
-		}
-		const body = "nebula"
-		_, _ = conn.Write([]byte(fmt.Sprintf(
-			"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
-			len(body), body)))
-	}()
-	return listener.Addr().String()
+// dial is one request's own first step: the transport's dial of one address.
+func dial(rule *Rule, address string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return rule.Transport().DialContext(ctx, "tcp", address)
 }
 
-// fetch runs one request through a route and returns its body.
-func fetch(t *testing.T, rule *Rule, target string) (string, error) {
-	t.Helper()
-	response, err := rule.Client(5 * time.Second).Get(target)
-	if err != nil {
-		return "", err
-	}
-	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 1024))
-	return string(body), err
-}
-
-func TestTheTorRouteReallyGoesThroughTheProxy(t *testing.T) {
+func TestTheTorRouteDialsThroughTheProxy(t *testing.T) {
 	proxy := newSocksProxy(t, 0x00)
 	rule, err := NewRule(netproxy.Config{
 		Mode: netproxy.ModeTor, Address: proxy.address, Timeout: 5 * time.Second})
@@ -231,24 +172,20 @@ func TestTheTorRouteReallyGoesThroughTheProxy(t *testing.T) {
 		t.Fatalf("NewRule: %v", err)
 	}
 
-	body, err := fetch(t, rule, "http://localhost:4444/launcher/stable/launcher-manifest.json")
+	conn, err := dial(rule, "nebula.xyz.ci:443")
 	if err != nil {
-		t.Fatalf("the request did not go through the proxy: %v", err)
+		t.Fatalf("the dial did not go through the proxy: %v", err)
 	}
-	if body != "nebula" {
-		t.Fatalf("the body is %q", body)
-	}
+	_ = conn.Close()
 	if proxy.opened.Load() == 0 {
 		t.Fatal("the proxy was never used")
 	}
 	select {
 	case name := <-proxy.asked:
-		// The proxy was asked for the name, so no DNS query for it left this
-		// machine.
-		if name != "localhost" {
-			t.Fatalf("the proxy was asked for %q, want localhost", name)
+		if name != "nebula.xyz.ci" {
+			t.Fatalf("the proxy was asked for %q, want nebula.xyz.ci", name)
 		}
-	default:
+	case <-time.After(5 * time.Second):
 		t.Fatal("the proxy was never asked for a name")
 	}
 }
@@ -260,9 +197,8 @@ func TestARefusingProxyIsAnErrorAndNeverADirectRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRule: %v", err)
 	}
-	body, err := fetch(t, rule, "http://localhost:4444/launcher/stable/launcher-manifest.json")
-	if err == nil {
-		t.Fatalf("a refusing proxy let the request through directly: %q", body)
+	if _, err := dial(rule, "nebula.xyz.ci:443"); !errors.Is(err, netproxy.ErrRefused) {
+		t.Fatalf("a refused connection = %v, want ErrRefused", err)
 	}
 }
 
@@ -274,27 +210,68 @@ func TestAutoFallsBackOnlyWhenTheProxyIsNotRunning(t *testing.T) {
 	address := closed.Addr().String()
 	_ = closed.Close()
 
+	direct := directListener(t)
 	rule, err := NewRule(netproxy.Config{
 		Mode: netproxy.ModeAuto, Address: address, Timeout: time.Second})
 	if err != nil {
 		t.Fatalf("NewRule: %v", err)
 	}
-	direct := oneShotServer(t)
-	body, err := fetch(t, rule, "http://"+direct+"/launcher/stable/launcher-manifest.json")
+	conn, err := dial(rule, direct.address)
 	if err != nil {
-		t.Fatalf("auto did not fall back to a direct request: %v", err)
+		t.Fatalf("auto did not fall back to a direct connection: %v", err)
 	}
-	if body != "nebula" {
-		t.Fatalf("the body is %q", body)
+	_ = conn.Close()
+	<-direct.accepted
+
+	// The same unreachable proxy with tor is an error: tor means tor.
+	strict, err := NewRule(netproxy.Config{
+		Mode: netproxy.ModeTor, Address: address, Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("NewRule: %v", err)
+	}
+	if _, err := dial(strict, direct.address); err == nil {
+		t.Fatal("tor fell back to a direct connection")
 	}
 }
 
+// directListener accepts one connection and holds it, so a direct route can be
+// seen without a server that speaks a protocol.
+type oneListener struct {
+	address  string
+	accepted chan struct{}
+}
+
+func directListener(t *testing.T) *oneListener {
+	t.Helper()
+	server, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	one := &oneListener{address: server.Addr().String(), accepted: make(chan struct{}, 1)}
+	go func() {
+		conn, err := server.Accept()
+		if err != nil {
+			return
+		}
+		one.accepted <- struct{}{}
+		_ = conn.Close()
+	}()
+	return one
+}
+
 // TestChangingTheModeChangesTheRequest is the whole point of the rule: the
-// transport the downloader and the installer already ask for follows the mode
-// that is in force now, so a mode chosen at startup is the mode of every later
-// request instead of a label in a window.
+// transport the downloader and the installer already ask for follows the mode in
+// force now, so a mode chosen at startup is the mode of every later request
+// instead of a label in a window.
 func TestChangingTheModeChangesTheRequest(t *testing.T) {
 	t.Cleanup(func() { SetRule(DirectRule()) })
+	if Current().Mode() != netproxy.ModeDirect {
+		t.Fatalf("an unset rule is %q, want direct", Current().Mode())
+	}
+	if Transport().DialContext != nil {
+		t.Fatal("a direct route replaces the platform's own dial")
+	}
 
 	proxy := newSocksProxy(t, 0x00)
 	rule, err := NewRule(netproxy.Config{
@@ -303,27 +280,22 @@ func TestChangingTheModeChangesTheRequest(t *testing.T) {
 		t.Fatalf("NewRule: %v", err)
 	}
 	SetRule(rule)
+	if Current().Mode() != netproxy.ModeTor {
+		t.Fatalf("the rule in force is %q, want tor", Current().Mode())
+	}
 
-	client := &http.Client{Transport: Transport(), Timeout: 5 * time.Second}
-	response, err := client.Get("http://localhost:4444/launcher/stable/launcher-manifest.json")
+	conn, err := dial(Current(), "nebula.xyz.ci:443")
 	if err != nil {
 		t.Fatalf("the shared transport did not follow the route: %v", err)
 	}
-	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 1024))
-	if err != nil {
-		t.Fatalf("read the body: %v", err)
-	}
-	if string(body) != "nebula" {
-		t.Fatalf("the body is %q", body)
-	}
+	_ = conn.Close()
 	if proxy.opened.Load() == 0 {
 		t.Fatal("the shared transport did not use the proxy of the route")
 	}
 
 	SetRule(nil)
-	if Current().Mode() != netproxy.ModeDirect {
-		t.Fatalf("a nil rule is %q, want direct", Current().Mode())
+	if Current().Mode() != netproxy.ModeDirect || Transport().DialContext != nil {
+		t.Fatal("a nil rule did not put the direct route back")
 	}
 }
 
