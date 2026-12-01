@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nebula-client/installer/internal/netroute"
 )
 
 // maxAPIResponse caps a GitHub API answer. A release with many assets is a few
@@ -52,23 +53,20 @@ type GitHub struct {
 	streamHTTP *http.Client
 }
 
-// NewGitHub builds the client pair.
+// NewGitHub builds the client pair. Both clients come from the one outbound rule
+// (internal/netroute), so a deployment that runs its distribution behind Tor
+// follows the same mode as every other request of the product, and no second
+// transport of this server's own can bypass it.
 func NewGitHub(apiBase, token, version string) *GitHub {
 	agent := "nebula-server/" + version
-	streamTransport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		ForceAttemptHTTP2:     true,
-		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-		ExpectContinueTimeout: time.Second,
-		IdleConnTimeout:       90 * time.Second,
-		MaxIdleConns:          64,
-		MaxIdleConnsPerHost:   16,
-		// GitHub throttles by connection; the default of 2 per host would
-		// serialise concurrent players.
-		MaxConnsPerHost: 0,
-	}
+	// The pool is this server's own, because GitHub throttles by connection;
+	// the route is the product's.
+	streamTransport := netroute.Transport()
+	streamTransport.MaxIdleConns = 64
+	streamTransport.MaxIdleConnsPerHost = 16
+	streamTransport.MaxConnsPerHost = 0
+	streamTransport.IdleConnTimeout = 90 * time.Second
+	streamTransport.TLSHandshakeTimeout = 10 * time.Second
 	return &GitHub{
 		api:   strings.TrimRight(apiBase, "/"),
 		token: strings.TrimSpace(token),
