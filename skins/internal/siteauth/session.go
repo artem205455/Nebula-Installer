@@ -19,9 +19,9 @@
 //
 // The MAC is computed over the encoded payload, so no JSON canonicalisation is
 // involved. Verification checks the MAC in constant time, the schema, the
-// purpose, the machine-readable UUID, the name and the expiry: an assertion
-// that is not this build's is a refusal, and a deployment without a secret
-// refuses every assertion instead of believing one.
+// purpose, the machine-readable UUID in its canonical dashed spelling, the name
+// and the expiry: an assertion that is not this build's is a refusal, and a
+// deployment without a secret refuses every assertion instead of believing one.
 //
 // An assertion is short-lived and single-use in practice: it proves a session
 // for one confirmation, and the linking code it confirms is itself consumed by
@@ -163,6 +163,13 @@ func (v *Verifier) Verify(_ context.Context, session string) (Verified, error) {
 	}
 	uuid, err := id.ParseUUID(assertion.MinecraftUUID)
 	if err != nil {
+		return Verified{}, ErrUnauthorized
+	}
+	// The payload names one account, in one spelling: 32 hex digits without
+	// dashes is the same value, and reading it here would give two strings for
+	// one account and let a site and this service disagree about which was
+	// signed.
+	if !strings.EqualFold(uuid.String(), strings.TrimSpace(assertion.MinecraftUUID)) {
 		return Verified{}, ErrUnauthorized
 	}
 	name := strings.TrimSpace(assertion.Name)

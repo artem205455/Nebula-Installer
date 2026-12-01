@@ -117,6 +117,13 @@ func TestAnExpiredOrWrongAssertionIsRefused(t *testing.T) {
 		}()},
 		{"not a uuid", func() Assertion {
 			value := assertion(fixed().Add(time.Minute).Unix())
+			value.MinecraftUUID = "not-a-uuid"
+			return value
+		}()},
+		// The same account in another spelling: the assertion names one UUID
+		// with dashes, and 32 hex digits is not that payload.
+		{"a uuid without dashes", func() Assertion {
+			value := assertion(fixed().Add(time.Minute).Unix())
 			value.MinecraftUUID = "7c9e6679742540de944be07b7a56f9d2"
 			return value
 		}()},
