@@ -197,8 +197,8 @@ func TestTheAddressesAreTheOnesTheProductAlreadyHas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%s: %v", EnvPublicBaseURL, err)
 	}
-	if api.Scheme != "https" || api.Host != "installer.nebula.xyz.ci:39079" || api.Path != "/api/skins" {
-		t.Fatalf("%s = %q, want the distribution server's address plus the API prefix",
+	if api.Scheme != "https" || api.Host != "nebula.xyz.ci" || api.Path != "/api/skins" {
+		t.Fatalf("%s = %q, want the product's main domain plus the API prefix",
 			EnvPublicBaseURL, cfg.PublicBaseURL)
 	}
 	site, err := url.Parse(cfg.SiteURL)
@@ -211,8 +211,8 @@ func TestTheAddressesAreTheOnesTheProductAlreadyHas(t *testing.T) {
 	// trailing slash is not one of these: it is removed when the value is
 	// read, so the base it becomes is the same one.
 	for _, bad := range []string{
-		"https://installer.nebula.xyz.ci:39079/api//skins",
-		"https://installer.nebula.xyz.ci:39079/api/../skins",
+		"https://nebula.xyz.ci/api//skins",
+		"https://nebula.xyz.ci/api/../skins",
 	} {
 		setEnv(t, map[string]string{EnvDSN: goodDSN, EnvPublicBaseURL: bad})
 		if _, err := FromEnv("test"); err == nil {

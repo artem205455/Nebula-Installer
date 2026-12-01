@@ -135,6 +135,10 @@ func New(cfg Config) http.Handler {
 	route("/v1/admin/capes", "GET, POST /v1/admin/capes", s.handleAdminCapes)
 	route("/v1/admin/capes/{id}", "PATCH, DELETE /v1/admin/capes/{id}", s.handleAdminCape)
 	route("/v1/cosmetics", "POST /v1/cosmetics", s.handleCosmetics)
+	// The game's own profile route: the name the launcher wrote down, and the
+	// skin and cape of the account that holds it. It is additive, so every
+	// route above answers exactly as it did.
+	route("/client/cosmetics", "GET /client/cosmetics", s.handleGameCosmetics)
 	route("/v1/tokens/refresh", "POST /v1/tokens/refresh", s.handleRefresh)
 	route("/v1/logout", "POST /v1/logout", s.handleLogout)
 	route("/v1/users/{uuid}", "GET /v1/users/{uuid}", s.handleProfile)

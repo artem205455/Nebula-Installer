@@ -41,6 +41,12 @@ const (
 	// that includes it, so a deployment cannot move it silently.
 	SkinsPrefix = "/api/skins"
 
+	// ClientPrefix is the public path of the route the game's own client asks
+	// for the cosmetics of the profile a player chose. It is a second path on
+	// the same address and the same service: the mod asks the host a player
+	// already has, and the distribution host keeps answering every release.
+	ClientPrefix = "/api/client"
+
 	// skinsDialTimeout bounds a connection to the service, and
 	// skinsHeaderTimeout bounds the wait for its answer. Both are short: the
 	// service runs on this machine and answers in milliseconds.
@@ -64,9 +70,23 @@ var skinsMethods = []string{
 // skinsHandler is what answers under SkinsPrefix: the proxy when the service
 // is placed here, and a refusal when it is not.
 func (s *Server) skinsHandler() http.Handler {
+	return s.prefixProxy(SkinsPrefix)
+}
+
+// clientHandler is what answers under ClientPrefix, the game's own cosmetics
+// route: the same service, the same proxy and the same rules.
+func (s *Server) clientHandler() http.Handler {
+	return s.prefixProxy(ClientPrefix)
+}
+
+// prefixProxy passes one path prefix on to the Skins service, with the prefix
+// removed and only the methods the API uses.
+func (s *Server) prefixProxy(prefix string) http.Handler {
 	target, ok := s.skinsTarget()
 	if !ok {
-		return http.HandlerFunc(s.handleSkinsNotConfigured)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.handleSkinsNotConfigured(prefix, w, r)
+		})
 	}
 
 	proxy := httputil.NewSingleHostReverseProxy(target)
@@ -86,7 +106,7 @@ func (s *Server) skinsHandler() http.Handler {
 		// The service's address is an operator's detail: it is logged here,
 		// where the operator reads it, and never sent to a client.
 		s.log.Warn("the Nebula Skins service did not answer",
-			"route", r.Method+" "+SkinsPrefix, "error", err)
+			"route", r.Method+" "+prefix, "error", err)
 		s.writeError(w, r, newError(CodeSkinsUnavailable,
 			"the Nebula Skins service did not answer", nil))
 	}
@@ -95,7 +115,7 @@ func (s *Server) skinsHandler() http.Handler {
 	// own root, so the prefix is removed before the request goes on. The
 	// method guard is outside that, so a method the API does not use never
 	// reaches the service at all.
-	return s.skinsMethodGuard(http.StripPrefix(SkinsPrefix, proxy))
+	return s.skinsMethodGuard(http.StripPrefix(prefix, proxy))
 }
 
 // skinsMethodGuard passes on the methods the Skins API uses and refuses every
@@ -130,11 +150,11 @@ func (s *Server) skinsTarget() (*url.URL, bool) {
 	return target, true
 }
 
-// handleSkinsNotConfigured answers the prefix on an instance that does not
+// handleSkinsNotConfigured answers a prefix on an instance that does not
 // publish the service. The sentence is for a player's window: an operator
 // reads the cause in the log, and this server's environment is not a client's
 // business.
-func (s *Server) handleSkinsNotConfigured(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleSkinsNotConfigured(prefix string, w http.ResponseWriter, r *http.Request) {
 	s.writeError(w, r, newError(CodeSkinsNotConfigured,
 		"the Nebula Skins API is not available on this instance", nil))
 }

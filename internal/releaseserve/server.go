@@ -82,6 +82,14 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle(method+" "+SkinsPrefix+"/", skins)
 	}
 	mux.HandleFunc("GET "+SkinsPrefix, s.handleSkinsPrefix)
+	// The game's own cosmetics route is a second path on the same service and
+	// the same address: the mod asks the host a player already has, so the
+	// profile it plays is answered on the main domain and the distribution
+	// host keeps serving every release.
+	client := s.clientHandler()
+	for _, method := range skinsMethods {
+		mux.Handle(method+" "+ClientPrefix+"/", client)
+	}
 	mux.HandleFunc("GET /installer/stable/installer-info.json", s.handleInstallerInfo)
 	mux.HandleFunc("GET /{component}/stable/{asset}", s.handleAsset)
 	mux.HandleFunc("GET /", s.handleSite)

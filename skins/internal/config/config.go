@@ -49,8 +49,13 @@ const (
 	// releases, 39080 and 39081 the two component instances and 39082 is the
 	// website (WEB_LISTEN) of the same deployment, so the API takes the next
 	// one: a service must not bind a port the website already binds.
-	DefaultListen            = "127.0.0.1:39083"
-	DefaultPublicBaseURL     = "https://installer.nebula.xyz.ci:39079/api/skins"
+	DefaultListen = "127.0.0.1:39083"
+	// DefaultPublicBaseURL is the API's address on the product's main domain:
+	// Nebula Account, the Dashboard and every cosmetics read answer there, and
+	// the distribution host keeps only the releases. The address is the same
+	// path on the same process, so no host, port or certificate is added for
+	// this service.
+	DefaultPublicBaseURL     = "https://nebula.xyz.ci/api/skins"
 	DefaultStorageDir        = "/var/lib/nebula-skins"
 	DefaultShutdownTimeout   = 25 * time.Second
 	DefaultDBMaxOpen         = 10
