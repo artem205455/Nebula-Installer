@@ -15,6 +15,7 @@ import (
 	"github.com/nebula-client/installer/internal/installer"
 	"github.com/nebula-client/installer/internal/localcheck"
 	"github.com/nebula-client/installer/internal/logx"
+	"github.com/nebula-client/installer/internal/netroute"
 	"github.com/nebula-client/installer/internal/paths"
 	"github.com/nebula-client/installer/internal/selfupdate"
 	"github.com/nebula-client/installer/internal/shell"
@@ -532,9 +533,11 @@ func (a *App) ApplyInstallerUpdate() (string, error) {
 }
 
 // updateClient is used for the update check and its download: short timeouts,
-// because a check that hangs must not leave the maintenance screen waiting.
+// because a check that hangs must not leave the maintenance screen waiting. It
+// comes from the outbound rule, so the installer's own update follows the mode a
+// player chose as every other request does.
 func (a *App) updateClient() *http.Client {
-	return &http.Client{Timeout: 60 * time.Second}
+	return netroute.Client(60 * time.Second)
 }
 
 // verifierFor is the runner the verification screen is talking to. It is
