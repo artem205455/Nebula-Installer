@@ -70,7 +70,6 @@ func (d *DB) CreateNebulaAccount(ctx context.Context, uuid id.UUID, displayName 
 	return d.UserByNebulaUUID(ctx, uuid)
 }
 
-
 // CreateRegisteredAccount records one Nebula Account a player registered in the
 // launcher: the name it chose, the PBKDF2 hash of its password, and the
 // offline-mode Minecraft identity a cracked launch runs under.

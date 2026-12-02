@@ -136,7 +136,6 @@ func TestProbeReadsARunningService(t *testing.T) {
 	}
 }
 
-
 // TestTheLicenceRoutesAreGone is the free product: the licence is removed, so
 // a client that still asks for one is answered like any unknown path, and
 // nothing of it can stand between a player and a launch.
