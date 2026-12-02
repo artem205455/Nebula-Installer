@@ -31,6 +31,9 @@ func newTestDB(t *testing.T) *DB {
 	if err := Migrate(ctx, database); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
+	if err := emptyTestData(ctx, database); err != nil {
+		t.Fatalf("empty the database: %v", err)
+	}
 	return database
 }
 
@@ -891,4 +894,22 @@ func TestARefreshRacingALogoutEndsRevoked(t *testing.T) {
 			t.Fatalf("round %d: the access token survived both", round)
 		}
 	}
+}
+
+
+// emptyTestData removes what a previous test wrote.
+//
+// The database outlives one test on the project's own runner, so a row of an
+// earlier test — or of an earlier job — is not this test's: a name, a token or
+// a skin of it would be a duplicate key here. The rows are removed in the
+// order the foreign keys require, and the migrations are left alone.
+func emptyTestData(ctx context.Context, database *DB) error {
+	for _, table := range []string{
+		"skin_history", "tokens", "oauth_states", "link_codes", "skins", "users",
+	} {
+		if _, err := database.SQL().ExecContext(ctx, "DELETE FROM "+table); err != nil {
+			return err
+		}
+	}
+	return nil
 }
