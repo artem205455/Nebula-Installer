@@ -18,4 +18,11 @@ regexes = [
   # finding is still reported: a private seed, a token or a password in any file.
   '''hANk1X6zohETYR7vRhyRrKSu6NwKdB6qzRKUo26ABmg\+?=''',
   '''840364d57eb3a21113611eef461c91aca4aee8dc0a741eaacd1294a36e800668''',
+  # A constant of the siteauth test suite as it was spelled in 76bf83e, before it
+  # was replaced by a sentence. It was never a secret and it never signs
+  # anything: the verifier's own tests build their MACs from it at run time. The
+  # commit stays in this branch's history, which is not rewritten, so gitleaks
+  # meets it on every later commit; the literal is allowed on its own, and every
+  # other finding in that file is still reported.
+  '''6b1c5f0e2a4d4f0b9d3a8c7e5f2b1a09''',
 ]
