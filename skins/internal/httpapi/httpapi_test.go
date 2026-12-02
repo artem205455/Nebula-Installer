@@ -135,3 +135,31 @@ func TestProbeReadsARunningService(t *testing.T) {
 		t.Fatalf("Probe = %d, want 200", code)
 	}
 }
+
+
+// TestTheLicenceRoutesAreGone is the free product: the licence is removed, so
+// a client that still asks for one is answered like any unknown path, and
+// nothing of it can stand between a player and a launch.
+func TestTheLicenceRoutesAreGone(t *testing.T) {
+	handler := newBare(health.Checker{})
+	for _, path := range []string{
+		"/v1/licence",
+		"/v1/licence/activate",
+		"/v1/licence/revoke",
+		"/v1/licence/ticket",
+		"/v1/licence/key",
+	} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, nil))
+		if recorder.Code != http.StatusNotFound {
+			t.Fatalf("POST %s = %d, want 404", path, recorder.Code)
+		}
+		var body errorBody
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: the body is not JSON: %v", path, err)
+		}
+		if body.Error != "not_found" {
+			t.Fatalf("%s: unexpected body: %+v", path, body)
+		}
+	}
+}
