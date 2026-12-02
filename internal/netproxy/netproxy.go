@@ -271,6 +271,12 @@ func handshake(writer io.Writer, reader *bufio.Reader, host string, port uint16)
 	if head[1] != 0x00 {
 		return fmt.Errorf("%w: code %d", ErrRefused, head[1])
 	}
+	// RSV is reserved and must be zero: a proxy that puts something else there
+	// is not speaking the protocol this package implements, and reading the
+	// answer as if it were is how a reply is misread.
+	if head[2] != 0x00 {
+		return fmt.Errorf("netproxy: the answer reserves byte %d", head[2])
+	}
 	// The bound address is read, and thrown away: it is the proxy's own.
 	var skip int
 	switch head[3] {
