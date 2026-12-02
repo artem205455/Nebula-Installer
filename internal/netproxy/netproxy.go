@@ -3,8 +3,8 @@
 //
 // Every component that talks to Nebula's own infrastructure uses this package
 // instead of a client of its own, so the mode a player chose is the mode of
-// every request: the website, the account API, the Skins API, the licence API
-// and the cosmetics API. Three modes:
+// every request: the website, the account API, the Skins API and the
+// cosmetics API. Three modes:
 //
 //	direct  the connection is made as it always was.
 //	tor     every request goes through a SOCKS5 proxy, and the name is

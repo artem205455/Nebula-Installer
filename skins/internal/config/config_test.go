@@ -14,7 +14,7 @@ func setEnv(t *testing.T, values map[string]string) {
 		EnvListen, EnvPublicBaseURL, EnvSiteURL, EnvDSN, EnvStorageDir, EnvLogDebug,
 		EnvShutdownTimeout, EnvDBMaxOpen, EnvDBMaxIdle, EnvDBConnLifetime,
 		EnvAllowNonLoopback, EnvAllowPlainHTTP, EnvMigrate, EnvTrustedProxies,
-		EnvOwnerUUID, EnvSiteSecret, EnvLicenceKey,
+		EnvOwnerUUID, EnvSiteSecret,
 	} {
 		t.Setenv(name, "")
 	}

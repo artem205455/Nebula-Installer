@@ -3,7 +3,7 @@
 //
 // One rule answers every outbound request of Nebula's own infrastructure: the
 // release manifest, the package, the installer's own update, the Skins API and
-// the licence API. It is netproxy.Dialer with the mode a player set — direct,
+// the account API. It is netproxy.Dialer with the mode a player set — direct,
 // Tor or direct with Tor when it is there — and this package is what turns that
 // rule into the one HTTP transport everything uses:
 //

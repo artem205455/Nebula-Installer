@@ -1,4 +1,7 @@
--- 0005_licences.sql — the licence of docs/LICENCE.md §2.
+-- 0005_licences.sql — the licence the product no longer has.
+--
+-- The product is free, so this table is history: the migration is kept as it was
+-- applied, and 0007_drop_licences.sql removes it again. Nothing reads it.
 --
 -- A licence belongs to one Nebula account and carries a number of seats: it is
 -- granted by an operator (an INSERT, or whatever the panel does later), never

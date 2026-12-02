@@ -22,7 +22,6 @@ import (
 	"github.com/nebula-client/installer/skins/internal/config"
 	"github.com/nebula-client/installer/skins/internal/health"
 	"github.com/nebula-client/installer/skins/internal/httpapi"
-	"github.com/nebula-client/installer/skins/internal/licence"
 	"github.com/nebula-client/installer/skins/internal/logx"
 	"github.com/nebula-client/installer/skins/internal/siteauth"
 	"github.com/nebula-client/installer/skins/internal/storage"
@@ -73,20 +72,6 @@ func main() {
 		logger.Warn("SKINS_SITE_SECRET is not set: POST /v1/link/confirm answers site_auth_unavailable")
 	}
 	var site siteauth.Provider = verifier
-
-	// The Nebula licence's ticket (internal/licence). A key that cannot be
-	// read stops the service: a deployment that pasted half a key must not
-	// run and issue tickets nobody can verify.
-	signer, signErr := licence.NewSigner(cfg.LicenceKey, nil)
-	if signErr != nil {
-		logger.Error("cannot use the licence key", "error", signErr)
-		os.Exit(2)
-	}
-	if !signer.Configured() {
-		logger.Warn("SKINS_LICENCE_KEY is not set: no launch ticket is issued")
-	} else {
-		logger.Info("licence tickets are signed with this public key", "publicKey", signer.PublicKey())
-	}
 
 	skins, err := storage.Prepare(cfg.StorageDir)
 	if err != nil {
@@ -150,7 +135,6 @@ func main() {
 			SiteURL:        cfg.SiteURL,
 			TrustedProxies: cfg.TrustedProxies,
 			Owners:         cfg.Owners,
-			Licences:       signer,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

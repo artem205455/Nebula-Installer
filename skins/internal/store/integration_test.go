@@ -62,7 +62,7 @@ func TestMigrateCreatesTheContractSchema(t *testing.T) {
 	tables := tablesOf(t, database)
 	for _, want := range []string{
 		"users", "skins", "skin_history", "link_codes", "tokens", "oauth_states",
-		"capes", "licences", "licence_devices", "schema_migrations",
+		"capes", "schema_migrations",
 	} {
 		if !tables[want] {
 			t.Fatalf("the migrations did not create %q (the server has %v)", want, keys(tables))
@@ -92,12 +92,8 @@ func TestMigrateCreatesTheContractSchema(t *testing.T) {
 	requireColumns(t, database, "link_codes", "state_hash")
 	requireColumns(t, database, "link_codes", "minecraft_uuid")
 	requireColumns(t, database, "oauth_states", "state_hash")
-	requireColumns(t, database, "licences", "user_id")
-	requireColumns(t, database, "licences", "status")
-	requireColumns(t, database, "licences", "seats")
-	requireColumns(t, database, "licence_devices", "licence_id")
-	requireColumns(t, database, "licence_devices", "device_hash")
-	requireColumns(t, database, "licence_devices", "revoked_at")
+	requireColumns(t, database, "users", "official_skin")
+	requireColumns(t, database, "users", "official_cape")
 
 	var applied int
 	if err := database.SQL().QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
@@ -106,9 +102,11 @@ func TestMigrateCreatesTheContractSchema(t *testing.T) {
 	// Every embedded migration is recorded once, and the second start
 	// above applied nothing: 0001 creates the schema, 0002 adds the digest
 	// of a linking code, 0003 adds the cape catalog, 0004 widens the
-	// account type and 0005 adds the licence and its devices.
-	if applied != 5 {
-		t.Fatalf("schema_migrations holds %d rows, want 5", applied)
+	// account type, 0005 added the licence and its devices, 0006 adds the
+	// named accounts and their official cosmetics, and 0007 removes the
+	// licence and its devices again.
+	if applied != 7 {
+		t.Fatalf("schema_migrations holds %d rows, want 7", applied)
 	}
 }
 

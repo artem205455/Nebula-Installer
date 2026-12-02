@@ -9,11 +9,11 @@ package httpapi
 // question, and an account it cannot name gets no answer.
 //
 // A Microsoft account is a Microsoft account: its cosmetics are Mojang's own, so
-// this answer carries no Nebula skin and no Nebula cape for it. The same is true
-// of a type this service does not recognise — an unknown identity gets nothing
-// from the catalog. The raw profile of /v1/users/{uuid} still shows what the
-// account itself holds: the game is the place where the identities must not be
-// mixed.
+// this answer carries no Nebula skin and no Nebula cape for it, and carries the
+// official addresses its owner's launcher recorded instead. The same is true of a
+// type this service does not recognise — an unknown identity gets nothing from
+// the catalog. The raw profile of /v1/users/{uuid} still shows what the account
+// itself holds: the game is the place where the identities must not be mixed.
 
 import (
 	"net/http"
@@ -35,6 +35,11 @@ type cosmeticsPlayerJSON struct {
 	Name        string    `json:"name"`
 	Skin        *skinJSON `json:"skin"`
 	Cape        *capeJSON `json:"cape"`
+	// OfficialSkin and OfficialCape are the Mojang addresses a Microsoft
+	// account shows. They are absent for a Nebula Account, whose cosmetics
+	// are the catalog's above: the two identities are never mixed.
+	OfficialSkin string `json:"officialSkin,omitempty"`
+	OfficialCape string `json:"officialCape,omitempty"`
 	// Version changes when the skin or the cape changes, so a client that
 	// holds it needs no new image.
 	Version string `json:"version"`
@@ -108,10 +113,15 @@ func (s *Server) handleCosmetics(w http.ResponseWriter, r *http.Request) {
 			Version:     cosmeticsVersion(entry),
 		}
 		// A Microsoft account shows Mojang's cosmetics, never this
-		// service's: the two identities are not mixed in the game.
+		// service's: the two identities are not mixed in the game, and a
+		// player in the other identity is drawn with the official
+		// addresses its owner's launcher recorded.
 		if accountType == store.AccountNebula {
 			player.Skin = s.renderSkinPtr(owner, entry.Skin)
 			player.Cape = s.renderCapePtr(entry.Cape)
+		} else {
+			player.OfficialSkin = entry.OfficialSkin
+			player.OfficialCape = entry.OfficialCape
 		}
 		players = append(players, player)
 	}

@@ -8,16 +8,10 @@
 useDefault = true
 
 [allowlist]
-description = "public values of the Nebula licence and release keys"
+description = "public values of the Nebula release keys"
 regexes = [
   '''QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt\+k0jiac1zI=''',
   '''vsrlW7yitFY3hf9pEyWdN56CBgJJl0FS/27V1KF1Ns0=''',
-  # The licence's public key, as the builds pin it: base64 in the client and in
-  # the server's answer, hex in the launcher. A public key is not a secret, and
-  # the rule reads a base64 constant beside the word "key" as one. Every other
-  # finding is still reported: a private seed, a token or a password in any file.
-  '''hANk1X6zohETYR7vRhyRrKSu6NwKdB6qzRKUo26ABmg\+?=''',
-  '''840364d57eb3a21113611eef461c91aca4aee8dc0a741eaacd1294a36e800668''',
   # A constant of the siteauth test suite as it was spelled in 76bf83e, before it
   # was replaced by a sentence. It was never a secret and it never signs
   # anything: the verifier's own tests build their MACs from it at run time. The
