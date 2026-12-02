@@ -777,3 +777,198 @@ body[data-screen="error"] .brand {
   overflow-y: auto;
   user-select: text;
 }
+
+/* Nebula 2026 visual pass: keep the install flow compact, calm and readable. */
+:root {
+  --bg: #0a0e16;
+  --surface: #101722;
+  --surface-hover: #16202e;
+  --line: rgba(173, 198, 228, 0.14);
+  --text: #edf2f8;
+  --dim: #9aa7b8;
+  --accent: #168cff;
+  --accent-strong: #1264ce;
+  --accent-soft: #35b8ff;
+  --accent-hover: #58b4ff;
+  --brand: #56aaff;
+  --radius: 10px;
+  --btn-radius: 7px;
+}
+
+body {
+  background:
+    radial-gradient(760px 440px at 50% -240px, rgba(22, 140, 255, 0.17), transparent 68%),
+    linear-gradient(160deg, #0b111b 0%, #0a0e16 58%, #0b1220 100%);
+}
+
+.titlebar {
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(16, 23, 34, 0.92), rgba(10, 14, 22, 0.84));
+}
+
+.brand-name {
+  color: var(--brand);
+  letter-spacing: 0.16em;
+}
+
+.screen {
+  gap: 12px;
+}
+
+.welcome-title,
+.screen-title {
+  color: var(--text);
+  letter-spacing: -0.025em;
+}
+
+.welcome-lead,
+.hint,
+.done-detail,
+.error-detail {
+  color: var(--dim);
+}
+
+.field,
+.list,
+.verify-output,
+.verify-command,
+.confirm {
+  border-color: var(--line);
+}
+
+input[type="text"],
+input[type="password"],
+.path {
+  background: #0c131d;
+  border: 1px solid var(--line);
+  border-radius: var(--btn-radius);
+  color: var(--text);
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+
+input[type="text"]:focus,
+input[type="password"]:focus,
+.path:focus {
+  outline: none;
+  border-color: var(--accent-soft);
+  box-shadow: 0 0 0 3px rgba(22, 140, 255, 0.12);
+}
+
+.btn {
+  border-radius: var(--btn-radius);
+  font-weight: 650;
+  transition: transform 120ms ease, background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.btn:active {
+  transform: translateY(1px);
+}
+
+.btn.primary {
+  background: linear-gradient(115deg, #168cff, #1264ce);
+  border: 1px solid rgba(88, 180, 255, 0.52);
+  box-shadow: 0 7px 20px rgba(22, 140, 255, 0.17);
+}
+
+.btn.primary:hover {
+  background: linear-gradient(115deg, #35a2ff, #1674e6);
+  box-shadow: 0 9px 24px rgba(22, 140, 255, 0.25);
+}
+
+.btn.ghost {
+  background: #101722;
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+
+.btn.ghost:hover {
+  background: #16202e;
+  border-color: rgba(53, 184, 255, 0.38);
+}
+
+.btn.danger {
+  background: rgba(255, 141, 141, 0.08);
+  border: 1px solid rgba(255, 141, 141, 0.25);
+}
+
+.progress {
+  width: min(100%, 360px);
+  margin-inline: auto;
+}
+
+.bar {
+  overflow: hidden;
+  border: 1px solid rgba(173, 198, 228, 0.12);
+  background: #0c131d;
+}
+
+.bar-fill {
+  background: linear-gradient(90deg, #1264ce, #168cff, #35b8ff);
+  box-shadow: 0 0 18px rgba(22, 140, 255, 0.36);
+}
+
+.done-mark {
+  border-color: rgba(88, 209, 154, 0.35);
+  background: rgba(88, 209, 154, 0.08);
+}
+
+.verify-item,
+.candidate,
+.list > li {
+  border-color: var(--line);
+  background: rgba(16, 23, 34, 0.68);
+}
+
+.verify-item:hover,
+.candidate:hover {
+  background: var(--surface-hover);
+}
+
+@media (max-height: 620px) {
+  .screen {
+    padding-top: 2px;
+    padding-bottom: 10px;
+    gap: 7px;
+  }
+  .logo-splash {
+    height: 64px;
+  }
+  .logo-lg {
+    height: 72px;
+  }
+  .welcome-title {
+    font-size: 26px;
+  }
+  .welcome-lead {
+    margin-top: 7px;
+  }
+}
+
+@media (max-width: 390px) {
+  .screen {
+    padding-inline: 14px;
+  }
+  .screen.install {
+    padding-inline: 18px;
+  }
+  .actions,
+  .manage-actions {
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .actions .btn {
+    min-width: 0;
+  }
+}
+
+/* The supplied raster mark predates the blue identity; recolour it without
+   changing the original asset or its proportions. */
+.logo {
+  filter: hue-rotate(-60deg) saturate(1.12);
+}
+.logo-lg {
+  filter: hue-rotate(-60deg) saturate(1.12) drop-shadow(0 12px 30px rgba(22, 140, 255, 0.32));
+}
+.logo-splash {
+  filter: hue-rotate(-60deg) saturate(1.12) drop-shadow(0 16px 42px rgba(22, 140, 255, 0.36));
+}
