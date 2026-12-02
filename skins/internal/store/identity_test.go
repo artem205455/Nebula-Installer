@@ -83,7 +83,7 @@ func TestCreateAndFindUsers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserByNebulaUUID: %v", err)
 	}
-	if found.ID != user.ID || found.DisplayName != "player" || found.AccountType != AccountMicrosoft {
+	if found.ID != user.ID || found.DisplayName != user.DisplayName || found.AccountType != AccountMicrosoft {
 		t.Fatalf("unexpected user: %+v", found)
 	}
 	if found.Minecraft == nil || *found.Minecraft != *minecraft {
