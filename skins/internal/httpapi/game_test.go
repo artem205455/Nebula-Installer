@@ -27,14 +27,20 @@ func gameNick(t *testing.T) string {
 func seedGameUser(t *testing.T, h *harness, nick string, accountType string) (store.User, store.Session) {
 	t.Helper()
 	minecraft := randomUUID(t)
-	user, err := h.database.CreateUser(context.Background(), store.User{
-		NebulaUUID:  randomUUID(t),
-		DisplayName: nick,
-		AccountType: accountType,
-		Minecraft:   &minecraft,
-	})
+	var user store.User
+	var err error
+	if store.AccountTypeOf(accountType) == store.AccountNebula {
+		user, err = h.database.CreateNebulaAccount(context.Background(), randomUUID(t), nick)
+	} else {
+		user, err = h.database.CreateUser(context.Background(), store.User{
+			NebulaUUID:  randomUUID(t),
+			DisplayName: nick,
+			AccountType: accountType,
+			Minecraft:   &minecraft,
+		})
+	}
 	if err != nil {
-		t.Fatalf("CreateUser: %v", err)
+		t.Fatalf("create game test user: %v", err)
 	}
 	return user, h.seedSession(t, user.ID)
 }
@@ -50,7 +56,7 @@ func TestGameCosmeticsAnswersTheChosenProfile(t *testing.T) {
 	officialCape := "https://textures.minecraft.net/texture/2222222222222222222222222222222222222222222222222222222222222222"
 	wantStatus(t, microsoft.request(t, http.MethodPost, "/v1/me/official",
 		map[string]string{"skin": officialSkin, "cape": officialCape},
-		bearer(microsoftSession.Access)), http.StatusOK)
+		bearer(microsoftSession.Access)), http.StatusNoContent)
 
 	answer := microsoft.get(t, "/client/cosmetics?nick="+microsoftNick, nil)
 	wantStatus(t, answer, http.StatusOK)
