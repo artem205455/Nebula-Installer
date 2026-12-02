@@ -36,6 +36,7 @@ const (
 	EnvMigrate          = "SKINS_MIGRATE"
 	EnvTrustedProxies   = "SKINS_TRUSTED_PROXIES"
 	EnvOwnerUUID        = "SKINS_OWNER_NEBULA_UUID"
+	EnvSiteSecret       = "SKINS_SITE_SECRET"
 )
 
 // Defaults, which are the production values of docs/CONTRACT-SKINS.md §5.
@@ -49,8 +50,13 @@ const (
 	// releases, 39080 and 39081 the two component instances and 39082 is the
 	// website (WEB_LISTEN) of the same deployment, so the API takes the next
 	// one: a service must not bind a port the website already binds.
-	DefaultListen            = "127.0.0.1:39083"
-	DefaultPublicBaseURL     = "https://installer.nebula.xyz.ci:39079/api/skins"
+	DefaultListen = "127.0.0.1:39083"
+	// DefaultPublicBaseURL is the API's address on the product's main domain:
+	// Nebula Account, the Dashboard and every cosmetics read answer there, and
+	// the distribution host keeps only the releases. The address is the same
+	// path on the same process, so no host, port or certificate is added for
+	// this service.
+	DefaultPublicBaseURL     = "https://nebula.xyz.ci/api/skins"
 	DefaultStorageDir        = "/var/lib/nebula-skins"
 	DefaultShutdownTimeout   = 25 * time.Second
 	DefaultDBMaxOpen         = 10
@@ -80,6 +86,11 @@ type Config struct {
 	// on that site, so the URL a linking attempt answers with is built from
 	// this one: the API's address is not a page.
 	SiteURL string
+	// SiteSecret is the shared secret the website's own backend signs a
+	// session assertion with (internal/siteauth). An empty value is a
+	// deployment whose site does not sign one: every confirmation answers
+	// site_auth_unavailable instead of being believed.
+	SiteSecret string
 	// DSN is the MySQL DSN. It is never printed.
 	DSN string
 	// StorageDir holds the skin files.
@@ -127,6 +138,7 @@ func FromEnv(version string) (Config, error) {
 		Listen:            stringEnv(EnvListen, DefaultListen),
 		PublicBaseURL:     strings.TrimRight(stringEnv(EnvPublicBaseURL, DefaultPublicBaseURL), "/"),
 		SiteURL:           strings.TrimRight(stringEnv(EnvSiteURL, DefaultSiteURL), "/"),
+		SiteSecret:        strings.TrimSpace(os.Getenv(EnvSiteSecret)),
 		DSN:               strings.TrimSpace(os.Getenv(EnvDSN)),
 		StorageDir:        stringEnv(EnvStorageDir, DefaultStorageDir),
 		Debug:             boolEnv(EnvLogDebug, false),
@@ -221,6 +233,7 @@ func (c Config) Describe() string {
 		"listen=" + c.Listen,
 		"publicBaseURL=" + c.PublicBaseURL,
 		"siteURL=" + c.SiteURL,
+		"siteSecret=" + describeSecret(c.SiteSecret),
 		"trustedProxies=" + describePrefixes(c.TrustedProxies),
 		"owners=" + strconv.Itoa(len(c.Owners)),
 		"storageDir=" + c.StorageDir,
@@ -251,6 +264,17 @@ func (c Config) RedactedDSN() string {
 		credentials = credentials[:colon] + ":***"
 	}
 	return credentials + dsn[at:]
+}
+
+// describeSecret renders a secret as "configured (N bytes)" or "missing": an
+// operator can see whether the site may sign a session, and the secret itself
+// is never printed.
+func describeSecret(secret string) string {
+	trimmed := strings.TrimSpace(secret)
+	if trimmed == "" {
+		return "missing"
+	}
+	return "configured (" + strconv.Itoa(len(trimmed)) + " bytes)"
 }
 
 // uuidPattern is the 8-4-4-4-12 form a Nebula UUID is written in.

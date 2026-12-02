@@ -31,19 +31,29 @@ func newTestDB(t *testing.T) *DB {
 	if err := Migrate(ctx, database); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
+	if err := emptyTestData(ctx, database); err != nil {
+		t.Fatalf("empty the database: %v", err)
+	}
 	return database
 }
 
+// testNames counts the accounts a run has created, so no two share a name.
+var testNames int
+
 // newTestUser inserts one user and answers it.
+//
+// The name is this call's own: the service keeps one account of a type per
+// name, and a test that creates two accounts must not insert one row twice.
 func newTestUser(t *testing.T, database *DB, minecraft *id.UUID) User {
 	t.Helper()
 	nebula, err := id.NewUUID()
 	if err != nil {
 		t.Fatalf("NewUUID: %v", err)
 	}
+	testNames++
 	user, err := database.CreateUser(context.Background(), User{
 		NebulaUUID:  nebula,
-		DisplayName: "player",
+		DisplayName: fmt.Sprintf("player-%d", testNames),
 		AccountType: AccountMicrosoft,
 		Minecraft:   minecraft,
 	})
@@ -73,7 +83,7 @@ func TestCreateAndFindUsers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserByNebulaUUID: %v", err)
 	}
-	if found.ID != user.ID || found.DisplayName != "player" || found.AccountType != AccountMicrosoft {
+	if found.ID != user.ID || found.DisplayName != user.DisplayName || found.AccountType != AccountMicrosoft {
 		t.Fatalf("unexpected user: %+v", found)
 	}
 	if found.Minecraft == nil || *found.Minecraft != *minecraft {
@@ -891,4 +901,21 @@ func TestARefreshRacingALogoutEndsRevoked(t *testing.T) {
 			t.Fatalf("round %d: the access token survived both", round)
 		}
 	}
+}
+
+// emptyTestData removes what a previous test wrote.
+//
+// The database outlives one test on the project's own runner, so a row of an
+// earlier test — or of an earlier job — is not this test's: a name, a token or
+// a skin of it would be a duplicate key here. The rows are removed in the
+// order the foreign keys require, and the migrations are left alone.
+func emptyTestData(ctx context.Context, database *DB) error {
+	for _, table := range []string{
+		"skin_history", "tokens", "oauth_states", "link_codes", "skins", "users",
+	} {
+		if _, err := database.SQL().ExecContext(ctx, "DELETE FROM "+table); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -31,7 +31,7 @@ func TestProfileCache(t *testing.T) {
 		t.Fatal("the profile has no ETag")
 	}
 	profile := decodeBody[profileJSON](t, first)
-	if profile.UUID != user.NebulaUUID.String() || profile.Name != "player" {
+	if profile.UUID != user.NebulaUUID.String() || profile.Name != user.DisplayName {
 		t.Fatalf("unexpected profile: %+v", profile)
 	}
 	if profile.AccountType != "microsoft" {

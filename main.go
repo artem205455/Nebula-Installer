@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/nebula-client/installer/internal/config"
+	"github.com/nebula-client/installer/internal/netroute"
 	"github.com/nebula-client/installer/internal/platform"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -38,7 +39,17 @@ func main() {
 
 	app := NewApp()
 
-	err := wails.Run(&options.App{
+	// One route for every request this process makes. A mode that is not one of
+	// the three stops the start instead of quietly becoming direct: a typo in a
+	// service file must be visible before a package is fetched over it.
+	rule, err := netroute.FromEnv(os.Getenv)
+	if err != nil {
+		log.Fatalf("nebula installer: %v", err)
+	}
+	netroute.SetRule(rule)
+	log.Printf("nebula installer: network route %s", rule.Mode())
+
+	err = wails.Run(&options.App{
 		Title:            config.ProductName,
 		Width:            config.WindowWidth,
 		Height:           config.WindowHeight,

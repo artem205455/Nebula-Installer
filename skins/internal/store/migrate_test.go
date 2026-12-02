@@ -83,10 +83,16 @@ func TestTheSchemaIsTheContracts(t *testing.T) {
 	// Every later migration is additive: it adds a column to a table of §3 or
 	// creates a new table of the contract's own work, and it never edits what
 	// §3 defines — no applied migration is edited, and no later one drops or
-	// retypes a table or a column.
+	// retypes a table or a column. The one exception is named: the free product
+	// removes the licence tables in 0007, the step stays in the history, and
+	// nothing else drops a table.
+	const removal = "0007_drop_licences.sql"
 	for _, migration := range migrations[1:] {
 		joined := strings.Join(migration.statements, "\n")
 		for _, forbidden := range []string{"DROP TABLE", "DROP COLUMN", "TRUNCATE", "RENAME TABLE"} {
+			if migration.name == removal && forbidden == "DROP TABLE" {
+				continue
+			}
 			if strings.Contains(joined, forbidden) {
 				t.Fatalf("migration %s is not additive (%s)", migration.name, forbidden)
 			}
@@ -109,6 +115,11 @@ func TestTheSchemaIsTheContracts(t *testing.T) {
 			}
 			if strings.Contains(statement, "MODIFY COLUMN") || strings.Contains(statement, "CHANGE COLUMN") {
 				t.Fatalf("migration %s retypes a column: %q", migration.name, statement)
+			}
+			if migration.name == removal && strings.HasPrefix(statement, "DROP TABLE IF EXISTS ") {
+				// The one named removal: the tables of the free product's
+				// licence are dropped, and no other statement removes one.
+				continue
 			}
 			if !strings.HasPrefix(statement, "ALTER TABLE ") &&
 				!strings.HasPrefix(statement, "CREATE TABLE IF NOT EXISTS ") {

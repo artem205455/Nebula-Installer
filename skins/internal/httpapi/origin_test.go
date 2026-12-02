@@ -2,9 +2,13 @@ package httpapi
 
 // The public base is part of the image origin both clients enforce: the
 // launcher's address, the mod's fallback and the addresses this service
-// renders must all name the same host, the same gateway port and the same
-// prefix. A mismatch here does not fail a request — the clients refuse to
-// fetch the image at all, so a player sees no cosmetics and no error.
+// renders must all name the same host and the same prefix. A mismatch here does
+// not fail a request — the clients refuse to fetch the image at all, so a
+// player sees no cosmetics and no error.
+//
+// The host is the product's main domain, and it is the default https port:
+// Nebula Account, the Dashboard and every cosmetics read answer there, and the
+// distribution host keeps the releases.
 
 import (
 	"net/url"
@@ -15,7 +19,7 @@ import (
 	"github.com/nebula-client/installer/skins/internal/store"
 )
 
-func TestPublicBaseIsTheGatewayOrigin(t *testing.T) {
+func TestPublicBaseIsTheMainDomainOrigin(t *testing.T) {
 	base := skinsconfig.DefaultPublicBaseURL
 	parsed, err := url.Parse(base)
 	if err != nil {
@@ -24,8 +28,13 @@ func TestPublicBaseIsTheGatewayOrigin(t *testing.T) {
 	if parsed.Scheme != "https" {
 		t.Errorf("the public base %q is not https", base)
 	}
-	if got := parsed.Port(); got != "39079" {
-		t.Errorf("the public base %q uses port %q, want 39079", base, got)
+	if got := parsed.Hostname(); got != "nebula.xyz.ci" {
+		t.Errorf("the public base %q names %q, want nebula.xyz.ci", base, got)
+	}
+	// The base names no port, which is the default https one: a port here
+	// would be a second origin the clients refuse.
+	if got := parsed.Port(); got != "" {
+		t.Errorf("the public base %q names port %q, want the default https port", base, got)
 	}
 	if parsed.Path != "/api/skins" {
 		t.Errorf("the public base %q does not carry /api/skins", base)

@@ -135,8 +135,17 @@ func New(cfg Config) http.Handler {
 	route("/v1/admin/capes", "GET, POST /v1/admin/capes", s.handleAdminCapes)
 	route("/v1/admin/capes/{id}", "PATCH, DELETE /v1/admin/capes/{id}", s.handleAdminCape)
 	route("/v1/cosmetics", "POST /v1/cosmetics", s.handleCosmetics)
+	// The game's own profile route: the name the launcher wrote down, and the
+	// skin and cape of the account that holds it. It is additive, so every
+	// route above answers exactly as it did.
+	route("/client/cosmetics", "GET /client/cosmetics", s.handleGameCosmetics)
 	route("/v1/tokens/refresh", "POST /v1/tokens/refresh", s.handleRefresh)
 	route("/v1/logout", "POST /v1/logout", s.handleLogout)
+	// The second identity: a Nebula Account registers and signs in with a name
+	// and a password, and no Microsoft chain is involved.
+	route("/v1/account/register", "POST /v1/account/register", s.handleRegister)
+	route("/v1/account/login", "POST /v1/account/login", s.handleLogin)
+	route("/v1/me/official", "POST /v1/me/official", s.handleOfficial)
 	route("/v1/users/{uuid}", "GET /v1/users/{uuid}", s.handleProfile)
 	route("/v1/users/{uuid}/skin.png", "GET /v1/users/{uuid}/skin.png", s.handleSkinPNG)
 	route("/v1/lookup/minecraft", "POST /v1/lookup/minecraft", s.handleLookupBatch)

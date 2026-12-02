@@ -107,7 +107,7 @@ func TestMeAnswersTheCallersProfile(t *testing.T) {
 		t.Fatalf("Cache-Control = %q, want no-store", got)
 	}
 	answer := decodeBody[meResponse](t, recorder)
-	if answer.User.UUID != user.NebulaUUID.String() || answer.User.Name != "player" {
+	if answer.User.UUID != user.NebulaUUID.String() || answer.User.Name != user.DisplayName {
 		t.Fatalf("unexpected user: %+v", answer.User)
 	}
 	if answer.User.AccountType != store.AccountMicrosoft || answer.User.Skin != nil {

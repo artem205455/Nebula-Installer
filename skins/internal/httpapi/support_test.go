@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -57,6 +58,17 @@ func testDatabase(t *testing.T) *store.DB {
 	t.Cleanup(func() { _ = database.Close() })
 	if err := store.Migrate(context.Background(), database); err != nil {
 		t.Fatalf("store.Migrate: %v", err)
+	}
+	// The database outlives one run on the project's own runner: a row of an
+	// earlier job is not this test's, and a name it holds would be a duplicate
+	// key here. The rows go in the order the foreign keys require, and the
+	// migrations are left alone.
+	for _, table := range []string{
+		"skin_history", "tokens", "oauth_states", "link_codes", "skins", "users",
+	} {
+		if _, err := database.SQL().ExecContext(context.Background(), "DELETE FROM "+table); err != nil {
+			t.Fatalf("empty %s: %v", table, err)
+		}
 	}
 	return database
 }
@@ -289,16 +301,23 @@ func wantStatus(t *testing.T, recorder *httptest.ResponseRecorder, want int) {
 	}
 }
 
+// seedNames counts the accounts a run has seeded, so no two share a name.
+var seedNames int
+
 // seedUser inserts one user, with or without a Minecraft link.
+//
+// The name is this seed's own: the service keeps one account of a type per
+// name, and a test that seeds two accounts must not insert one row twice.
 func (h *harness) seedUser(t *testing.T, minecraft *id.UUID) store.User {
 	t.Helper()
 	nebula, err := id.NewUUID()
 	if err != nil {
 		t.Fatalf("id.NewUUID: %v", err)
 	}
+	seedNames++
 	user, err := h.database.CreateUser(context.Background(), store.User{
 		NebulaUUID:  nebula,
-		DisplayName: "player",
+		DisplayName: fmt.Sprintf("player-%d", seedNames),
 		AccountType: store.AccountMicrosoft,
 		Minecraft:   minecraft,
 	})
