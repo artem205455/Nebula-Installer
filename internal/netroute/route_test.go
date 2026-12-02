@@ -138,11 +138,10 @@ func (s *socksProxy) handle(conn net.Conn, refuse byte) {
 		// would send an address, and this check is about a name that travels.
 		return
 	}
-	length := make([]byte, 1)
-	if _, err := io.ReadFull(reader, length); err != nil {
-		return
-	}
-	label := make([]byte, int(length[0]))
+	// The name's length is head[4]: the CONNECT request is
+	// 05 01 00 03 <length> <name…> <port>, so reading one more byte here
+	// took the first character of the name and blocked on the rest.
+	label := make([]byte, int(head[4]))
 	if _, err := io.ReadFull(reader, label); err != nil {
 		return
 	}

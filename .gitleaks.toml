@@ -8,15 +8,14 @@
 useDefault = true
 
 [allowlist]
-description = "the public Ed25519 key of the Nebula launcher release"
+description = "public values of the Nebula licence and release keys"
 regexes = [
   '''QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt\+k0jiac1zI=''',
   '''vsrlW7yitFY3hf9pEyWdN56CBgJJl0FS/27V1KF1Ns0=''',
-  # A constant of the siteauth test suite as it was spelled in 76bf83e, before
-  # it was replaced by a sentence. It was never a secret and it is never used
-  # to sign anything: the verifier's own tests build their MACs from it at run
-  # time. The commit is in this branch's history, which is not rewritten, so
-  # gitleaks meets it on every later commit; the literal is allowed on its
-  # own, and every other finding in that file is still reported.
-  '''6b1c5f0e2a4d4f0b9d3a8c7e5f2b1a09''',
+  # The licence's public key, as the builds pin it: base64 in the client and in
+  # the server's answer, hex in the launcher. A public key is not a secret, and
+  # the rule reads a base64 constant beside the word "key" as one. Every other
+  # finding is still reported: a private seed, a token or a password in any file.
+  '''hANk1X6zohETYR7vRhyRrKSu6NwKdB6qzRKUo26ABmg\+?=''',
+  '''840364d57eb3a21113611eef461c91aca4aee8dc0a741eaacd1294a36e800668''',
 ]
