@@ -25,22 +25,26 @@ var (
 	ErrDecrypt = errors.New("package decryption failed")
 	// ErrPackage means the archive was unsafe, truncated or incomplete.
 	ErrPackage = errors.New("invalid release package")
+	// ErrArchitecture means the package names a launcher built for a CPU this
+	// product does not support, or one that cannot run on this machine.
+	ErrArchitecture = errors.New("incompatible launcher architecture")
 	// ErrDisk covers local file system failures.
 	ErrDisk = errors.New("file system error")
 )
 
 // Error codes handed to the frontend.
 const (
-	CodeCancelled  = "cancelled"
-	CodeNetwork    = "network"
-	CodeManifest   = "manifest"
-	CodeSignature  = "signature"
-	CodeIntegrity  = "integrity"
-	CodeDecrypt    = "decrypt"
-	CodeTarget     = "target"
-	CodePermission = "permission"
-	CodeDisk       = "disk"
-	CodeUnknown    = "unknown"
+	CodeCancelled    = "cancelled"
+	CodeNetwork      = "network"
+	CodeManifest     = "manifest"
+	CodeArchitecture = "architecture"
+	CodeSignature    = "signature"
+	CodeIntegrity    = "integrity"
+	CodeDecrypt      = "decrypt"
+	CodeTarget       = "target"
+	CodePermission   = "permission"
+	CodeDisk         = "disk"
+	CodeUnknown      = "unknown"
 )
 
 // IsCancelled reports whether the run stopped because the caller asked it to.
@@ -65,6 +69,8 @@ func Classify(err error) string {
 		return CodeDecrypt
 	case errors.Is(err, ErrManifest), errors.Is(err, ErrPackage):
 		return CodeManifest
+	case errors.Is(err, ErrArchitecture):
+		return CodeArchitecture
 	case errors.Is(err, ErrTarget):
 		return CodeTarget
 	case errors.Is(err, os.ErrPermission):

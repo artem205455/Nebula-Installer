@@ -4,7 +4,7 @@
 
 | Tool | Version | Notes |
 | --- | --- | --- |
-| Go | 1.25.13 or newer | the module carries `go 1.25.13`; that is also the toolchain that carries the standard-library fixes the scanner lists |
+| Go | 1.26 or newer | the Wails v2 release this module requires declares `go 1.26`, so a 1.25 toolchain stops with `requires go >= 1.26.0`; `go.mod` carries `toolchain go1.26.11`, which a 1.25 install switches to on its own |
 | Wails CLI | v2.17.1 | `go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1` — the newest v2. The older v2.9.2 CLI depends on `golang.org/x/tools@v0.17.0`, which does not compile on Go 1.24+ (`invalid array length -delta * delta` in `internal/tokeninternal`), so it cannot be the CLI of this toolchain |
 | WebView2 | Evergreen runtime | present on Windows 10/11; required on the target machine |
 | Node.js | not needed | the frontend is plain files, there is no bundler |
@@ -139,6 +139,15 @@ signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
 In CI, store the certificate as a base64 secret and import it before the same
 `signtool` call; keep the password in a separate secret. Add the step to
 `.github/workflows/release.yml` between the build and the checksum step.
+
+## Release preflight
+
+`.github/workflows/release-preflight.yml` runs everything `release.yml` does
+except publishing: the version agreed by `internal/config` and `wails.json`, the
+production manifest address, `wails build` with the project's own icon, the
+checksum, and the check that the icon inside the executable is the Nebula mark. It
+runs on every pull request and carries read-only permissions, so it cannot create
+a release, move a tag or read a signing key. Its last step prints what it skipped.
 
 ## Tests
 

@@ -9,7 +9,11 @@ import (
 	"os"
 
 	"github.com/nebula-client/installer/internal/config"
+ feat/cosmetics-profile-route
 	"github.com/nebula-client/installer/internal/netroute"
+
+	"github.com/nebula-client/installer/internal/platform"
+ main
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -23,6 +27,13 @@ import (
 var assets embed.FS
 
 func main() {
+	// A hand-built 32-bit binary would otherwise start and fail deep inside an
+	// install. The shipped build is windows/amd64, which Windows already refuses
+	// on 32-bit-only systems; this is the safety net for local builds.
+	if err := platform.Supported(); err != nil {
+		log.Fatalf("nebula installer: %v", err)
+	}
+
 	// Windows starts the same executable from the Apps & features entry; there
 	// is no second uninstaller binary to ship, and no window to open.
 	if len(os.Args) > 1 && os.Args[1] == config.UninstallFlag {
