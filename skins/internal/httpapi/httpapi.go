@@ -148,6 +148,11 @@ func New(cfg Config) http.Handler {
 	route("/client/cosmetics", "GET /client/cosmetics", s.handleGameCosmetics)
 	route("/v1/tokens/refresh", "POST /v1/tokens/refresh", s.handleRefresh)
 	route("/v1/logout", "POST /v1/logout", s.handleLogout)
+	// The second identity: a Nebula Account registers and signs in with a name
+	// and a password, and no Microsoft chain is involved.
+	route("/v1/account/register", "POST /v1/account/register", s.handleRegister)
+	route("/v1/account/login", "POST /v1/account/login", s.handleLogin)
+	route("/v1/me/official", "POST /v1/me/official", s.handleOfficial)
 	// The Nebula licence: the seats of this account's devices, and the
 	// short-lived ticket a launch is verified with.
 	route("/v1/licence", "GET, DELETE /v1/licence", s.handleLicence)

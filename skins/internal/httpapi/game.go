@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nebula-client/installer/skins/internal/id"
 	"github.com/nebula-client/installer/skins/internal/store"
 )
 
@@ -51,6 +52,10 @@ const (
 type gameCosmeticsJSON struct {
 	// Nick is the Minecraft name the answer is about, as the account holds it.
 	Nick string `json:"nick"`
+	// AccountType is the identity the answer is about: 'nebula' means the two
+	// images are this catalog's, and 'microsoft' means the two official
+	// addresses below are the ones to draw.
+	AccountType string `json:"account_type,omitempty"`
 	// SkinURL and SkinSHA256 are the current skin: where the PNG is, and the
 	// digest a client checks it against.
 	SkinURL    string `json:"skin_url,omitempty"`
@@ -61,6 +66,11 @@ type gameCosmeticsJSON struct {
 	CapeURL    string `json:"cape_url,omitempty"`
 	CapeSHA256 string `json:"cape_sha256,omitempty"`
 	CapeKind   string `json:"cape_kind,omitempty"`
+	// OfficialSkin and OfficialCape are the Mojang addresses a Microsoft
+	// account recorded when its owner signed in. They are absent until then,
+	// and a Nebula Account never carries them.
+	OfficialSkin string `json:"official_skin,omitempty"`
+	OfficialCape string `json:"official_cape,omitempty"`
 	// Version changes when the skin or the cape changes, and it is the ETag
 	// a client sends back.
 	Version string `json:"version,omitempty"`
@@ -77,19 +87,43 @@ func (s *Server) handleGameCosmetics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nick := strings.TrimSpace(r.URL.Query().Get("nick"))
-	if !validNick(nick) {
+	// One profile is asked for by its Nebula UUID or by its name, and the two
+	// are not the same question: a name is held by one account of each
+	// identity, so the caller that knows only a name says which identity it
+	// means, and the caller that knows the UUID says nothing else.
+	query := r.URL.Query()
+	nick := strings.TrimSpace(query.Get("nick"))
+	uuidText := strings.TrimSpace(query.Get("nebulaUuid"))
+	kind := strings.ToLower(strings.TrimSpace(query.Get("type")))
+	if uuidText == "" && !validNick(nick) {
 		writeError(w, http.StatusBadRequest, "invalid_request",
 			"nick must be a Minecraft name of 1 to 16 letters, digits or underscores")
 		return
 	}
 
-	entry, err := s.db.CosmeticsByNick(r.Context(), nick)
+	var entry store.Cosmetics
+	var err error
+	if uuidText != "" {
+		uuid, parseErr := id.ParseUUID(uuidText)
+		if parseErr != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "nebulaUuid must be a UUID")
+			return
+		}
+		entry, err = s.db.CosmeticsByNebulaUUID(r.Context(), uuid)
+	} else if kind == "" || kind == store.AccountMicrosoft {
+		entry, err = s.db.CosmeticsByNick(r.Context(), nick)
+	} else if kind == "nebula" {
+		entry, err = s.db.CosmeticsByNamedNick(r.Context(), nick)
+	} else {
+		writeError(w, http.StatusBadRequest, "invalid_request",
+			"type is nebula or microsoft")
+		return
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			writeError(w, http.StatusNotFound, "player_not_found",
-				"no Nebula account plays under that Minecraft name")
+				"no Nebula account plays under that name")
 		case errors.Is(err, store.ErrAmbiguousNick):
 			writeError(w, http.StatusConflict, "ambiguous_nick",
 				"more than one Nebula account plays under that Minecraft name")
@@ -101,8 +135,9 @@ func (s *Server) handleGameCosmetics(w http.ResponseWriter, r *http.Request) {
 
 	owner := entry.User.NebulaUUID.String()
 	body := gameCosmeticsJSON{
-		Nick:    entry.User.DisplayName,
-		Version: cosmeticsVersion(entry),
+		Nick:        entry.User.DisplayName,
+		AccountType: store.AccountTypeOf(entry.User.AccountType),
+		Version:     cosmeticsVersion(entry),
 	}
 	if entry.Skin != nil {
 		body.SkinURL = s.publicBaseURL + "/v1/users/" + owner + "/skin.png"
@@ -115,6 +150,11 @@ func (s *Server) handleGameCosmetics(w http.ResponseWriter, r *http.Request) {
 		body.CapeSHA256 = hex.EncodeToString(entry.Cape.SHA256[:])
 		body.CapeKind = entry.Cape.Kind
 	}
+	// A Microsoft account's own skin and cape are Mojang's, and a player in
+	// another identity has no other way to be shown them: the launcher records
+	// them when its owner signs in, and they are absent until it does.
+	body.OfficialSkin = entry.OfficialSkin
+	body.OfficialCape = entry.OfficialCape
 
 	etag := `"` + body.Version + `"`
 	w.Header().Set("Cache-Control", gameCache)

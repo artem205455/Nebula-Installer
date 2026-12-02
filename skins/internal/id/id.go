@@ -41,6 +41,22 @@ func NewUUID() (UUID, error) {
 	return uuid, nil
 }
 
+// OfflineUUID is the identity Minecraft itself gives a player in offline mode:
+// version 3 of "OfflinePlayer:" and the name.
+//
+// MD5 is what the game uses for that identity and it is not a security hash:
+// the value names one player in a cracked session and nothing else, and no
+// secret is derived from it. A real Mojang UUID is random, so the two never
+// meet by construction.
+func OfflineUUID(name string) UUID {
+	sum := md5.Sum([]byte("OfflinePlayer:" + name))
+	var uuid UUID
+	copy(uuid[:], sum[:])
+	uuid[6] = (uuid[6] & 0x0f) | 0x30
+	uuid[8] = (uuid[8] & 0x3f) | 0x80
+	return uuid
+}
+
 // ParseUUID reads a UUID with or without dashes.
 func ParseUUID(raw string) (UUID, error) {
 	clean := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), "-", ""))
