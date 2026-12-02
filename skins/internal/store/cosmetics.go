@@ -47,22 +47,17 @@ type Cosmetics struct {
 // player the cosmetics of another. The caller answers a 409 and names neither.
 var ErrAmbiguousNick = errors.New("store: more than one account holds that Minecraft name")
 
-// CosmeticsByNick reads the cosmetics of the account that plays under one
-// Minecraft display name.
+// CosmeticsByNick resolves a name without silently choosing between account
+// identities. Microsoft profiles are the default answer, but a Nebula account
+// may hold the same display name; in that case the name alone is ambiguous.
 //
-// A Minecraft name belongs to a Microsoft account: the name of a linked row is
-// the one the game sent, and a Nebula account created by the panel has a Nebula
-// name, never a Minecraft one. Only a 'microsoft' row is therefore a match, and
-// a Nebula row with the same word is not the profile the game asked about.
-//
-// The comparison is the column's own, which is the database's collation, and
-// the name is compared as a value: nothing a caller sends is joined into the
-// statement. Two rows with the name are ErrAmbiguousNick, which is what keeps
-// a caller from guessing which player it is.
+// A lone Nebula account is not a Minecraft profile and remains not found on
+// this route. It can be requested explicitly through CosmeticsByNamedNick.
+// Guest accounts are excluded because they do not represent a linked profile.
 func (d *DB) CosmeticsByNick(ctx context.Context, nick string) (Cosmetics, error) {
 	rows, err := d.db.QueryContext(ctx,
-		"SELECT "+userColumns+" FROM users u WHERE u.display_name = ? AND u.account_type = ? LIMIT 2",
-		strings.TrimSpace(nick), AccountMicrosoft)
+		"SELECT "+userColumns+" FROM users u WHERE u.display_name = ? AND u.account_type IN (?, ?) LIMIT 2",
+		strings.TrimSpace(nick), AccountMicrosoft, AccountNebula)
 	if err != nil {
 		return Cosmetics{}, fmt.Errorf("store: read the user by its Minecraft name: %w", err)
 	}
@@ -83,12 +78,14 @@ func (d *DB) CosmeticsByNick(ctx context.Context, nick string) (Cosmetics, error
 	case 0:
 		return Cosmetics{}, ErrNotFound
 	case 1:
+		if AccountTypeOf(found[0].AccountType) != AccountMicrosoft {
+			return Cosmetics{}, ErrNotFound
+		}
 	default:
 		return Cosmetics{}, ErrAmbiguousNick
 	}
 
-	user := found[0]
-	return d.cosmeticsFor(ctx, user)
+	return d.cosmeticsFor(ctx, found[0])
 }
 
 // CosmeticsByNamedNick reads the cosmetics of the Nebula Account that plays
