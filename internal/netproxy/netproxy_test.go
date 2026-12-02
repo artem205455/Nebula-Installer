@@ -53,7 +53,7 @@ func TestMicrosoftAndMinecraftNeverGoThroughTheProxy(t *testing.T) {
 
 // fakeProxy answers one SOCKS5 greeting and one CONNECT with a refusal the test
 // chooses, and records the name it was asked for.
-func fakeProxy(t *testing.T, reply byte) (string, *bytes.Buffer) {
+func fakeProxy(t *testing.T, reply, reserved byte) (string, *bytes.Buffer) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -83,13 +83,27 @@ func fakeProxy(t *testing.T, reply byte) (string, *bytes.Buffer) {
 			return
 		}
 		asked.Write(name)
-		_, _ = conn.Write([]byte{0x05, reply, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		_, _ = conn.Write([]byte{0x05, reply, reserved, 0x01, 0, 0, 0, 0, 0, 0})
 	}()
 	return listener.Addr().String(), asked
 }
 
+// A proxy that puts something in RSV is not speaking SOCKS5, and its answer must
+// not be read as one: a reply this package misread is a connection to an address
+// nobody asked for.
+func TestAReservedByteInTheAnswerIsRefused(t *testing.T) {
+	address, _ := fakeProxy(t, 0x00, 0x01)
+	dialer, err := New(Config{Mode: ModeTor, Address: address, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, err := dialer.Dial("tcp", "nebula.xyz.ci:443"); err == nil {
+		t.Fatal("an answer with a reserved byte was accepted")
+	}
+}
+
 func TestTheProxyResolvesTheNameAndARefusalIsAnError(t *testing.T) {
-	address, asked := fakeProxy(t, 0x00)
+	address, asked := fakeProxy(t, 0x00, 0x00)
 	dialer, err := New(Config{Mode: ModeTor, Address: address, Timeout: 5 * time.Second})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -108,7 +122,7 @@ func TestTheProxyResolvesTheNameAndARefusalIsAnError(t *testing.T) {
 	// whatever the mode: a quiet fallback there is the leak. Each mode gets
 	// its own proxy, because one connection is one attempt.
 	for _, mode := range []string{ModeTor, ModeAuto} {
-		refusing, _ := fakeProxy(t, 0x05)
+		refusing, _ := fakeProxy(t, 0x05, 0x00)
 		rule, err := New(Config{Mode: mode, Address: refusing, Timeout: 5 * time.Second})
 		if err != nil {
 			t.Fatalf("New: %v", err)
