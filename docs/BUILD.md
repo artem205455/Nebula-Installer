@@ -140,6 +140,15 @@ In CI, store the certificate as a base64 secret and import it before the same
 `signtool` call; keep the password in a separate secret. Add the step to
 `.github/workflows/release.yml` between the build and the checksum step.
 
+## Release preflight
+
+`.github/workflows/release-preflight.yml` runs everything `release.yml` does
+except publishing: the version agreed by `internal/config` and `wails.json`, the
+production manifest address, `wails build` with the project's own icon, the
+checksum, and the check that the icon inside the executable is the Nebula mark. It
+runs on every pull request and carries read-only permissions, so it cannot create
+a release, move a tag or read a signing key. Its last step prints what it skipped.
+
 ## Tests
 
 ```bash
