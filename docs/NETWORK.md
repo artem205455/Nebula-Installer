@@ -33,6 +33,9 @@ see a sign-in, which is not a change this product makes.
 * A proxy that answers and refuses is an error (`netproxy.ErrRefused`). Only a
   proxy that is **not running** is `auto`'s case; a quiet fallback from a refusal
   is the leak the mode exists to prevent.
+* An answer that puts something in SOCKS5's reserved byte is not an answer: RFC
+  1928 requires `RSV` to be zero, and `TestAReservedByteInTheAnswerIsRefused`
+  fails if such an answer is read.
 * TLS is never relaxed. The tunnel carries the same certificate check as a direct
   connection: `netroute.Transport()` never sets `InsecureSkipVerify`, and
   `TestTransportKeepsTLSStrict` fails if it ever does.
