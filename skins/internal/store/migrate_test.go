@@ -116,6 +116,11 @@ func TestTheSchemaIsTheContracts(t *testing.T) {
 			if strings.Contains(statement, "MODIFY COLUMN") || strings.Contains(statement, "CHANGE COLUMN") {
 				t.Fatalf("migration %s retypes a column: %q", migration.name, statement)
 			}
+			if migration.name == removal && strings.HasPrefix(statement, "DROP TABLE IF EXISTS ") {
+				// The one named removal: the tables of the free product's
+				// licence are dropped, and no other statement removes one.
+				continue
+			}
 			if !strings.HasPrefix(statement, "ALTER TABLE ") &&
 				!strings.HasPrefix(statement, "CREATE TABLE IF NOT EXISTS ") {
 				t.Fatalf("migration %s has a statement that is neither an ALTER TABLE nor a new table: %q",

@@ -247,8 +247,11 @@ jobs:
       - name: Vet
         run: go vet ./skins/...
 
+      # The routes and the store share one database on this runner, so the
+      # packages run one after another: a run in parallel would insert a name
+      # while another package emptied the tables it is about to use.
       - name: Test (with a real MySQL)
-        run: go test -race -count=1 ./skins/...
+        run: go test -race -count=1 -p 1 ./skins/...
 
       - name: Build the Linux binary
         run: |
