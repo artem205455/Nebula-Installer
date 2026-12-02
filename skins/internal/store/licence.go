@@ -1,6 +1,6 @@
 package store
 
-// The licence of docs/LICENCE-SERVICE.md: one licence per Nebula account, its
+// The licence of docs/LICENCE.md: one licence per Nebula account, its
 // seats, and the devices that hold them.
 //
 // A licence is not an account: a link to the game's own account proves who a

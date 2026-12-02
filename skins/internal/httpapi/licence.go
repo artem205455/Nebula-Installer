@@ -1,6 +1,6 @@
 package httpapi
 
-// The Nebula licence of docs/LICENCE-SERVICE.md: the seats a player's devices
+// The Nebula licence of docs/LICENCE.md: the seats a player's devices
 // hold, the ticket a launch is verified with, and the refusals in between.
 //
 // A licence is never an account: the bearer token proves who the player is,

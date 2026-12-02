@@ -5,8 +5,10 @@ a player is, and a licence proves that a device may start the client. Neither
 implies the other, and the game's own Microsoft chain is a third thing again.
 
 The server side is implemented in this repository, in `skins/` — the same Go
-process that answers the Skins API. The launcher and the client side are **not
-implemented yet**, and this document says exactly what they must do.
+process that answers the Skins API. The launcher's half is `Nebula-Launcher`'s
+`Nebula.Core`, and the client's half is `Nebula-Client`'s
+`com.nebula.client.licence`: this document is the one agreement all three
+implement.
 
 ## What the server implements
 
@@ -52,17 +54,22 @@ expiry against its own clock, and starts the client only then. A service that is
 down therefore blocks a launch: the failure direction of a licence check has to
 be "no", never "yes".
 
+## Where each half is
+
+| Half | Where |
+| --- | --- |
+| service | `skins/internal/httpapi/licence.go`, `skins/internal/licence` |
+| launcher | `Nebula-Launcher`: `Nebula/Modules/Core/core.cpp` (the device id, the status, the activation, `licence.json`), `Nebula/Modules/Skins/skins.cpp` (`licence.status`, `licence.activate`, `licence.revoke`, `licence.ticket`, `licence.key`, `licence.write`, `licence.remove`), and the ticket's checks in `Nebula/shared/licence.cpp` |
+| client | `Nebula-Client`: `com/nebula/client/licence/Licence.java` and `LicenceTicket.java`, which verify the same ticket with the same pinned key inside the game |
+
+A launch without a verified ticket does not happen: the launcher's `licence_gate`
+runs before the run slot is taken, so a service that is down, a licence that is
+revoked, a seat limit and a ticket for another device are each a refusal, each
+with its own sentence. The launcher pins the key in hex and the mod pins it in
+base64; the launcher's suite proves the two are one key.
+
 ## What is missing, and what it blocks
 
-* **The launcher does not call any of it yet.** It needs, in `Nebula.Core`:
-  a device id generated once and kept, `POST /v1/licence/activate` on the
-  first run and after a reinstall, `POST /v1/licence/ticket` before the launch
-  step, `Nebula.Security`'s Ed25519 verification of the ticket, and the public
-  key embedded in the build (`kLicencePublicKey`). Nothing of that is written:
-  it is the next change, and it is C++.
-* **The client does not verify a ticket by itself.** It is started by the
-  launcher, which verifies it; a check inside the game would need the same
-  public key and a channel to the launcher, and neither exists.
 * **No deployment has a key yet.** `SKINS_LICENCE_KEY` is empty in the example
   file, so a running service answers `503 licence_unavailable` and no launch is
   verified. The operator generates a key pair once, keeps the private half in
@@ -71,7 +78,11 @@ be "no", never "yes".
 * **The panel does not grant licences.** Granting is an operator's `INSERT`
   today. The panel needs a grant and revoke screen, and a payment or a manual
   decision behind it; neither exists in these repositories.
+* **A ticket is not renewed while the game runs.** It lives for five minutes,
+  and the game's own check refuses it once it has run out: the next launch asks
+  the service again, and nothing keeps a session alive for ever.
 
-Until the launcher side exists, the client is started without a licence check,
-and this document is the honest description of that state: the server half is
-real and tested, the client half is not written.
+The launcher's half is real and tested by `ctest` — a ticket signed with a test
+key is verified through the same function a launch uses — and so is the client's,
+by `checkLicence` in the mod's test tree. What neither repository can show is a
+real deployment's key and a real launch; that is a machine with the service.

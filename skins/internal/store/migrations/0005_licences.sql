@@ -1,4 +1,4 @@
--- 0005_licences.sql — the licence of docs/LICENCE-SERVICE.md §2.
+-- 0005_licences.sql — the licence of docs/LICENCE.md §2.
 --
 -- A licence belongs to one Nebula account and carries a number of seats: it is
 -- granted by an operator (an INSERT, or whatever the panel does later), never
