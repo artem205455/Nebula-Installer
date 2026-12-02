@@ -23,6 +23,28 @@ The ticket itself is
 with the payload
 `{"schema":1,"subject":"<nebula uuid>","device":"<sha256 hex>","licence":<id>,"issuedAt":…,"expiresAt":…}`.
 
+## The key this product pins
+
+One public key, two encodings, one fingerprint. These are the values in the
+launcher and the client as they stand, and the service must hold the matching
+private half:
+
+```
+client (base64)  hANk1X6zohETYR7vRhyRrKSu6NwKdB6qzRKUo26ABmg=
+launcher (hex)   840364d57eb3a21113611eef461c91aca4aee8dc0a741eaacd1294a36e800668
+sha256           5b51f7c65a438621cd73b06636b6be5540541a65a6a1b9d5ad1cdddac99dcc91
+```
+
+`GET /v1/licence/key` must answer `{"key":"hANk1X6zohETYR7vRhyRrKSu6NwKdB6qzRKUo26ABmg="}`
+for that pair to be the one the builds trust. If it answers anything else, the
+service is running another key and every ticket will be refused as
+`not signed by this product's licence key` — stop and fix the host before
+activating a licence.
+
+The client's own build check (`nebulaLicenceCheck`, `LicenceCheck.checkThePinnedKey`)
+decodes the base64 to 32 bytes, re-encodes it to hex and computes the SHA-256, so
+the three values above are verified on every build rather than by eye.
+
 ## Generating it once
 
 `scripts/keygen-licence.py` runs on any machine with Python 3 (it needs no
