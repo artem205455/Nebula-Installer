@@ -6,6 +6,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -13,6 +14,10 @@ import (
 )
 
 // concurrencyStore is one migrated database for a concurrency test.
+//
+// It starts from an empty database, like every other store test: the database
+// outlives one run on the project's own runner, and a row of an earlier test is
+// not this test's.
 func concurrencyStore(t *testing.T) *DB {
 	t.Helper()
 	ctx := context.Background()
@@ -25,17 +30,28 @@ func concurrencyStore(t *testing.T) *DB {
 	if err := Migrate(ctx, database); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
+	if err := emptyTestData(ctx, database); err != nil {
+		t.Fatalf("empty the database: %v", err)
+	}
 	return database
 }
 
+// concurrencyNames counts the accounts a run has created, so no two share a name.
+var concurrencyNames int
+
 // concurrencyAccount is one Nebula account with no Minecraft link.
+//
+// The name is this call's own: one account of a type holds a name, and a run
+// that creates several accounts must not insert one row twice.
 func concurrencyAccount(t *testing.T, database *DB) User {
 	t.Helper()
 	uuid, err := id.NewUUID()
 	if err != nil {
 		t.Fatalf("id.NewUUID: %v", err)
 	}
-	user, err := database.CreateNebulaAccount(context.Background(), uuid, "Night")
+	concurrencyNames++
+	user, err := database.CreateNebulaAccount(context.Background(), uuid,
+		fmt.Sprintf("Night%d", concurrencyNames))
 	if err != nil {
 		t.Fatalf("CreateNebulaAccount: %v", err)
 	}

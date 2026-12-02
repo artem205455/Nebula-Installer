@@ -40,60 +40,94 @@ func seedGameUser(t *testing.T, h *harness, nick string, accountType string) (st
 }
 
 func TestGameCosmeticsAnswersTheChosenProfile(t *testing.T) {
-	h := newHarness(t)
-	nick := gameNick(t)
-	user, session := seedGameUser(t, h, nick, store.AccountMicrosoft)
+	// A Microsoft account shows the official cosmetics its launcher recorded:
+	// the service keeps them, and the answer names them instead of a catalog
+	// skin that account never had.
+	microsoft := newHarness(t)
+	microsoftNick := gameNick(t)
+	_, microsoftSession := seedGameUser(t, microsoft, microsoftNick, store.AccountMicrosoft)
+	officialSkin := "https://textures.minecraft.net/texture/1111111111111111111111111111111111111111111111111111111111111111"
+	officialCape := "https://textures.minecraft.net/texture/2222222222222222222222222222222222222222222222222222222222222222"
+	wantStatus(t, microsoft.request(t, http.MethodPost, "/v1/me/official",
+		map[string]string{"skin": officialSkin, "cape": officialCape},
+		bearer(microsoftSession.Access)), http.StatusOK)
 
-	// One skin, uploaded by the account, is what the profile shows.
-	skin := pngBytes(t, 64, 64, true, 0x31)
-	wantStatus(t, h.upload(t, session.Access, "slim", skin, "image/png"), http.StatusOK)
-
-	resp := h.get(t, "/client/cosmetics?nick="+nick, nil)
-	wantStatus(t, resp, http.StatusOK)
-	body := decodeBody[gameCosmeticsJSON](t, resp)
-
-	if body.Nick != nick {
-		t.Fatalf("nick = %q, want %q", body.Nick, nick)
+	answer := microsoft.get(t, "/client/cosmetics?nick="+microsoftNick, nil)
+	wantStatus(t, answer, http.StatusOK)
+	body := decodeBody[gameCosmeticsJSON](t, answer)
+	if body.Nick != microsoftNick {
+		t.Fatalf("nick = %q, want %q", body.Nick, microsoftNick)
 	}
-	if want := "https://skins.example.test/v1/users/" + user.NebulaUUID.String() + "/skin.png"; body.SkinURL != want {
-		t.Fatalf("skin_url = %q, want %q", body.SkinURL, want)
+	if body.AccountType != store.AccountMicrosoft {
+		t.Fatalf("account_type = %q, want microsoft", body.AccountType)
 	}
-	if body.SkinModel != "slim" {
-		t.Fatalf("skin_model = %q, want slim", body.SkinModel)
+	if body.OfficialSkin != officialSkin || body.OfficialCape != officialCape {
+		t.Fatalf("official skin = %q, cape = %q, want the two recorded",
+			body.OfficialSkin, body.OfficialCape)
 	}
-	if len(body.SkinSHA256) != 64 {
-		t.Fatalf("skin_sha256 = %q, want one SHA-256", body.SkinSHA256)
+	if body.SkinURL != "" || body.CapeURL != "" {
+		t.Fatalf("skin_url = %q, cape_url = %q, want no catalog cosmetic",
+			body.SkinURL, body.CapeURL)
 	}
-	// A cape is the catalog's entry, and this account chose none.
-	if body.CapeURL != "" || body.CapeKind != "" {
-		t.Fatalf("cape_url = %q, cape_kind = %q, want no cape", body.CapeURL, body.CapeKind)
-	}
-
-	// The answer is never held without a check: it must be revalidated.
-	if got := resp.Header().Get("Cache-Control"); got != "no-cache" {
+	if got := answer.Header().Get("Cache-Control"); got != "no-cache" {
 		t.Fatalf("Cache-Control = %q, want no-cache", got)
 	}
-	etag := resp.Header().Get("ETag")
-	if etag == "" {
+	if answer.Header().Get("ETag") == "" {
 		t.Fatal("the answer carries no ETag: a client could not revalidate it")
 	}
-	if body.Version == "" {
+
+	// A Nebula Account shows the catalog's skin it uploaded, and never an
+	// official address: the two identities are not mixed.
+	nebula := newHarness(t)
+	nebulaNick := gameNick(t)
+	nebulaUser, nebulaSession := seedGameUser(t, nebula, nebulaNick, store.AccountNebula)
+	skin := pngBytes(t, 64, 64, true, 0x31)
+	wantStatus(t, nebula.upload(t, nebulaSession.Access, "slim", skin, "image/png"), http.StatusOK)
+
+	catalog := nebula.get(t, "/client/cosmetics?nick="+nebulaNick+"&type=nebula", nil)
+	wantStatus(t, catalog, http.StatusOK)
+	catalogBody := decodeBody[gameCosmeticsJSON](t, catalog)
+	if catalogBody.AccountType != store.AccountNebula {
+		t.Fatalf("account_type = %q, want nebula", catalogBody.AccountType)
+	}
+	if want := "https://skins.example.test/v1/users/" + nebulaUser.NebulaUUID.String() +
+		"/skin.png"; catalogBody.SkinURL != want {
+		t.Fatalf("skin_url = %q, want %q", catalogBody.SkinURL, want)
+	}
+	if catalogBody.SkinModel != "slim" || len(catalogBody.SkinSHA256) != 64 {
+		t.Fatalf("skin_model = %q, sha256 = %q, want slim and one digest",
+			catalogBody.SkinModel, catalogBody.SkinSHA256)
+	}
+	if catalogBody.OfficialSkin != "" || catalogBody.OfficialCape != "" {
+		t.Fatalf("official skin = %q, cape = %q, want none",
+			catalogBody.OfficialSkin, catalogBody.OfficialCape)
+	}
+	if catalogBody.CapeURL != "" || catalogBody.CapeKind != "" {
+		t.Fatalf("cape_url = %q, cape_kind = %q, want no cape",
+			catalogBody.CapeURL, catalogBody.CapeKind)
+	}
+	if catalogBody.Version == "" {
 		t.Fatal("the answer carries no version")
 	}
 
 	// The same answer with the ETag a client holds is a 304, and no body.
-	again := h.get(t, "/client/cosmetics?nick="+nick, map[string]string{"If-None-Match": etag})
+	etag := catalog.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("the answer carries no ETag")
+	}
+	again := nebula.get(t, "/client/cosmetics?nick="+nebulaNick+"&type=nebula",
+		map[string]string{"If-None-Match": etag})
 	wantStatus(t, again, http.StatusNotModified)
 	if again.Body.Len() != 0 {
 		t.Fatalf("a 304 carries a body: %s", again.Body.String())
 	}
 
 	// The answer follows the account: a skin removed in the Dashboard is no
-	// skin here. The removal is one call, and the upload budget of the
-	// account (one a minute) is not spent twice.
-	wantStatus(t, h.request(t, http.MethodDelete, "/v1/me/skin", nil,
-		bearer(session.Access)), http.StatusOK)
-	label := h.get(t, "/client/cosmetics?nick="+nick, map[string]string{"If-None-Match": etag})
+	// skin here.
+	wantStatus(t, nebula.request(t, http.MethodDelete, "/v1/me/skin", nil,
+		bearer(nebulaSession.Access)), http.StatusOK)
+	label := nebula.get(t, "/client/cosmetics?nick="+nebulaNick+"&type=nebula",
+		map[string]string{"If-None-Match": etag})
 	wantStatus(t, label, http.StatusOK)
 	if fresh := decodeBody[gameCosmeticsJSON](t, label); fresh.SkinURL != "" {
 		t.Fatalf("the answer kept a skin the account no longer shows: %q", fresh.SkinURL)
@@ -151,8 +185,12 @@ func TestGameCosmeticsRefusesNamesItCannotResolve(t *testing.T) {
 func TestGameCosmeticsRefusesAnAmbiguousName(t *testing.T) {
 	h := newHarness(t)
 	nick := gameNick(t)
+	// One name, two identities: a Microsoft account and a Nebula Account may
+	// both play under it, so which one the answer is about cannot be known and
+	// no answer is given. The uniqueness of a name is inside one type, which is
+	// what the schema keeps.
 	seedGameUser(t, h, nick, store.AccountMicrosoft)
-	seedGameUser(t, h, nick, store.AccountMicrosoft)
+	seedGameUser(t, h, nick, store.AccountNebula)
 
 	// Two accounts hold one name, so which one a player is cannot be known
 	// here: the answer names neither of them.

@@ -37,16 +37,23 @@ func newTestDB(t *testing.T) *DB {
 	return database
 }
 
+// testNames counts the accounts a run has created, so no two share a name.
+var testNames int
+
 // newTestUser inserts one user and answers it.
+//
+// The name is this call's own: the service keeps one account of a type per
+// name, and a test that creates two accounts must not insert one row twice.
 func newTestUser(t *testing.T, database *DB, minecraft *id.UUID) User {
 	t.Helper()
 	nebula, err := id.NewUUID()
 	if err != nil {
 		t.Fatalf("NewUUID: %v", err)
 	}
+	testNames++
 	user, err := database.CreateUser(context.Background(), User{
 		NebulaUUID:  nebula,
-		DisplayName: "player",
+		DisplayName: fmt.Sprintf("player-%d", testNames),
 		AccountType: AccountMicrosoft,
 		Minecraft:   minecraft,
 	})
