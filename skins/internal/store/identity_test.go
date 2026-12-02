@@ -896,7 +896,6 @@ func TestARefreshRacingALogoutEndsRevoked(t *testing.T) {
 	}
 }
 
-
 // emptyTestData removes what a previous test wrote.
 //
 // The database outlives one test on the project's own runner, so a row of an
