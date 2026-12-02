@@ -961,3 +961,14 @@ input[type="password"]:focus,
   }
 }
 
+/* The supplied raster mark predates the blue identity; recolour it without
+   changing the original asset or its proportions. */
+.logo {
+  filter: hue-rotate(-60deg) saturate(1.12);
+}
+.logo-lg {
+  filter: hue-rotate(-60deg) saturate(1.12) drop-shadow(0 12px 30px rgba(22, 140, 255, 0.32));
+}
+.logo-splash {
+  filter: hue-rotate(-60deg) saturate(1.12) drop-shadow(0 16px 42px rgba(22, 140, 255, 0.36));
+}
