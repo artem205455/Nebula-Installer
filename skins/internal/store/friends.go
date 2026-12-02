@@ -66,10 +66,15 @@ func (d *DB) Friends(ctx context.Context, userID int64) ([]Friend, error) {
 	friends := make([]Friend, 0, 8)
 	for rows.Next() {
 		var friend Friend
-		if err := scanUser(rows, &friend.User, &friend.FollowedAt, &friend.Mutual,
-			&friend.Online); err != nil {
+		// MySQL answers both facts as 0 or 1, so they are read as the numbers
+		// the query returns and only then turned into what the list shows.
+		var mutual int64
+		var online int64
+		if err := scanUser(rows, &friend.User, &friend.FollowedAt, &mutual, &online); err != nil {
 			return nil, fmt.Errorf("store: read one friend: %w", err)
 		}
+		friend.Mutual = mutual != 0
+		friend.Online = online != 0
 		friends = append(friends, friend)
 	}
 	if err := rows.Err(); err != nil {
