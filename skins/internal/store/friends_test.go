@@ -7,6 +7,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/nebula-client/installer/skins/internal/id"
@@ -14,11 +15,19 @@ import (
 
 // namedAccount inserts one Nebula Account, which is the identity a friends list
 // belongs to: a Microsoft account is found by its Minecraft name, not by this.
-func namedAccount(t *testing.T, database *DB, nick string) User {
+//
+// The database outlives one run on the project's own runner, so the name
+// carries a part of this run's own UUID: a name an earlier job left would be a
+// duplicate key here rather than a fresh account.
+func namedAccount(t *testing.T, database *DB, prefix string) User {
 	t.Helper()
 	uuid, err := id.NewUUID()
 	if err != nil {
 		t.Fatalf("id.NewUUID: %v", err)
+	}
+	nick := strings.ToLower(prefix + "-" + uuid.String()[:6])
+	if len(nick) > 16 {
+		nick = nick[:16]
 	}
 	user, err := database.CreateRegisteredAccount(context.Background(), uuid,
 		id.OfflineUUID(nick), nick, "hash-"+nick)
@@ -33,8 +42,8 @@ func namedAccount(t *testing.T, database *DB, nick string) User {
 func TestFriendsFollowAndMutual(t *testing.T) {
 	ctx := context.Background()
 	database := newTestDB(t)
-	a := namedAccount(t, database, "friendly-a")
-	b := namedAccount(t, database, "friendly-b")
+	a := namedAccount(t, database, "follow-a")
+	b := namedAccount(t, database, "follow-b")
 
 	if _, err := database.Follow(ctx, a.ID, b.DisplayName); err != nil {
 		t.Fatalf("Follow: %v", err)
@@ -91,20 +100,22 @@ func TestFriendsRepeatIsOneRow(t *testing.T) {
 }
 
 func TestFriendsRefuseTheOwnAccount(t *testing.T) {
+	ctx := context.Background()
 	database := newTestDB(t)
-	a := namedAccount(t, database, "self-a")
-	if _, err := database.Follow(context.Background(), a.ID, a.DisplayName); !errors.Is(err, ErrOwnAccount) {
+	a := namedAccount(t, database, "self")
+	if _, err := database.Follow(ctx, a.ID, a.DisplayName); !errors.Is(err, ErrOwnAccount) {
 		t.Fatalf("Follow of the own account = %v, want ErrOwnAccount", err)
 	}
 }
 
 func TestFriendsRefuseAnUnknownName(t *testing.T) {
+	ctx := context.Background()
 	database := newTestDB(t)
-	a := namedAccount(t, database, "alone-a")
-	if _, err := database.Follow(context.Background(), a.ID, "nobody-here"); !errors.Is(err, ErrNotFound) {
+	a := namedAccount(t, database, "alone")
+	if _, err := database.Follow(ctx, a.ID, "nobody-here"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Follow of an unknown name = %v, want ErrNotFound", err)
 	}
-	if err := database.Unfollow(context.Background(), a.ID, "nobody-here"); !errors.Is(err, ErrNotFound) {
+	if err := database.Unfollow(ctx, a.ID, "nobody-here"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Unfollow of an unknown name = %v, want ErrNotFound", err)
 	}
 }
