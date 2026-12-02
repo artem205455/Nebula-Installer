@@ -9,11 +9,8 @@ import (
 	"os"
 
 	"github.com/nebula-client/installer/internal/config"
- feat/cosmetics-profile-route
 	"github.com/nebula-client/installer/internal/netroute"
-
 	"github.com/nebula-client/installer/internal/platform"
- main
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
