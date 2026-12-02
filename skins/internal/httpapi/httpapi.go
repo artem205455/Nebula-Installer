@@ -150,6 +150,10 @@ func New(cfg Config) http.Handler {
 	route("/v1/users/{uuid}/skin.png", "GET /v1/users/{uuid}/skin.png", s.handleSkinPNG)
 	route("/v1/lookup/minecraft", "POST /v1/lookup/minecraft", s.handleLookupBatch)
 	route("/v1/lookup/minecraft/{uuid}", "GET /v1/lookup/minecraft/{uuid}", s.handleLookupOne)
+	// The caller's friends list: additive to §6, so every route above answers
+	// exactly as it did, and the same bearer token is the only writer.
+	route("/v1/friends", "GET, POST /v1/friends", s.handleFriends)
+	route("/v1/friends/{nick}", "DELETE /v1/friends/{nick}", s.handleFriend)
 	route("/", "unmatched", s.handleUnknown)
 
 	return withSecurityHeaders(mux)
