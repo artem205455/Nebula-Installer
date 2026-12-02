@@ -1,0 +1,68 @@
+# nebula-skins — the Nebula Skins API, loopback only.
+#
+# Install as /etc/systemd/system/nebula-skins.service, then
+#
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now nebula-skins
+#
+# The service binds 127.0.0.1:39083 and is published by nebula-server under
+# /api/skins/… on the address the product already owns. No port is opened for
+# it, no certificate is issued for it and no DNS record is added.
+#
+# Nothing secret is in this file: the DSN lives in /etc/nebula/skins.env,
+# readable by root and the nebula group only.
+
+[Unit]
+Description=Nebula Skins API (127.0.0.1:39083)
+Documentation=https://github.com/artem205455/Nebula-Installer/blob/main/skins/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nebula
+Group=nebula
+EnvironmentFile=/etc/nebula/skins.env
+ExecStartPre=/usr/bin/test -r /etc/nebula/skins.env
+# The migrations run at startup (SKINS_MIGRATE=true), so a fresh database is
+# usable without a manual step, and a second start is a no-op.
+ExecStart=/opt/nebula-skins/nebula-skins
+Restart=always
+RestartSec=5s
+
+# The skin and cape files are the one thing this process writes. systemd creates
+# the directory, owns it as root:nebula and keeps it writable for the service
+# only; everything else on the system stays read-only to it.
+StateDirectory=nebula-skins
+StateDirectoryMode=0750
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+
+# A request in flight is drained, the rate-limit window is stopped, the pool is
+# closed and the process exits.
+TimeoutStopSec=30s
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=nebula-skins
+
+[Install]
+WantedBy=multi-user.target
