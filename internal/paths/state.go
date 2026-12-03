@@ -1,6 +1,7 @@
 package paths
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,4 +48,13 @@ func LastInstallDir() string {
 		return ""
 	}
 	return dir
+}
+
+// ForgetInstallDir removes the folder a previous run recorded, so the next run
+// does not offer a folder that no longer holds an installation.
+func ForgetInstallDir() error {
+	if err := os.Remove(rememberFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
