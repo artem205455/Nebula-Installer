@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0e16">
+  <meta name="description" content="Вход и регистрация Nebula Client">
+  <title>Личный кабинет | Nebula</title>
+  <link rel="icon" href="/assets/nebula-mark.png">
+  <link rel="stylesheet" href="/panel.css?v=nebula-panel-4">
+  <script defer src="/panel.js?v=nebula-panel-4"></script>
+</head>
+<body class="account-page">
+  <main class="account-layout">
+    <section class="account-scene" aria-label="Nebula Client">
+      <a class="brand" href="https://nebula.xyz.ci"><img src="/assets/nebula-mark.png" alt=""><span>Nebula <b>Client</b></span></a>
+      <div class="scene-copy"><p class="eyebrow">NEBULA CLIENT</p><h1>Твой аккаунт.<br>Твой Nebula.</h1><p>Войди, чтобы открыть личный кабинет.</p></div>
+      <span class="scene-foot">nebula.xyz.ci</span>
+    </section>
+    <section class="account-side">
+      <a class="mobile-brand" href="https://nebula.xyz.ci"><img src="/assets/nebula-mark.png" alt=""><span>Nebula <b>Client</b></span></a>
+      <div class="auth-card" id="authCard" aria-live="polite">
+        <div class="card-head">
+          <div class="mini-mark"><img src="/assets/nebula-mark.png" alt=""></div>
+          <p class="eyebrow">ЛИЧНЫЙ КАБИНЕТ</p>
+          <h2 id="title">Вход в аккаунт</h2>
+          <p class="subtitle" id="subtitle">Укажи никнейм и пароль.</p>
+        </div>
+        <form id="loginForm" class="form active" autocomplete="on">
+          <label>Никнейм<input name="nick" minlength="3" maxlength="16" placeholder="Твой никнейм" autocomplete="username" required></label>
+          <label>Пароль<input name="password" type="password" placeholder="Пароль" autocomplete="current-password" required></label>
+          <button class="primary" type="submit"><span>Войти</span><i aria-hidden="true">→</i></button>
+        </form>
+        <form id="registerForm" class="form" autocomplete="on">
+          <label>Никнейм<input name="nick" minlength="3" maxlength="16" placeholder="Никнейм в игре" autocomplete="username" required></label>
+          <label>Email<input name="email" type="email" maxlength="254" placeholder="name@example.com" autocomplete="email" required></label>
+          <label>Пароль<input name="password" type="password" minlength="10" maxlength="72" placeholder="Не менее 10 символов" autocomplete="new-password" required></label>
+          <label>Повтори пароль<input name="confirm" type="password" minlength="10" maxlength="72" placeholder="Ещё раз пароль" autocomplete="new-password" required></label>
+          <button class="primary" type="submit"><span>Создать аккаунт</span><i aria-hidden="true">→</i></button>
+        </form>
+        <div class="notice" id="notice" role="status" hidden></div>
+        <div class="switcher" id="switcher"><span id="switchText">Нет аккаунта?</span><button type="button" id="switchButton">Зарегистрироваться</button></div>
+        <section class="profile" id="profile" hidden>
+          <div class="profile-avatar" id="avatar">N</div><p class="eyebrow">АККАУНТ</p><h2 id="profileNick"></h2><p id="profileEmail" class="subtitle"></p>
+          <button class="secondary" id="logoutButton" type="button">Выйти</button>
+        </section>
+      </div>
+      <footer><a href="https://nebula.xyz.ci">На сайт Nebula</a><span>© 2026 Nebula Client</span></footer>
+    </section>
+  </main>
+</body>
+</html>

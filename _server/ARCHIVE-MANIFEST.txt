@@ -1,0 +1,86 @@
+# Nebula Server: the archive, as it unpacked
+
+      1562  _server/.env.example
+        46  _server/ARCHIVE-MANIFEST.txt
+      5926  _server/README.md
+     32609  _server/auth.go
+      1409  _server/auth_test.go
+     16748  _server/cosmetics.go
+     20473  _server/main.go
+      2132  _server/server/COSMETICS-API.md
+       559  _server/server/DEPLOY-TLS.md
+      1985  _server/server/HOST-ROUTING.md
+       544  _server/server/HTTPS-FIX.md
+      6606  _server/server/PANEL-SETUP.md
+       415  _server/server/PLUGGED-HOST.md
+        77  _server/server/edge.env.example
+      1669  _server/server/mysql-schema.sql
+      6825  _server/site_security.go
+      7598  _server/site_security_test.go
+      2056  _server/web/README.md
+       255  _server/web/assets/capes/cape-classic-blue.png
+       451  _server/web/assets/capes/cape-nebula-aurora.png
+       530  _server/web/assets/capes/cape-nebula-eclipse.png
+     53470  _server/web/assets/minecraft-landscape.webp
+    296669  _server/web/assets/nebula-mark.png
+       473  _server/web/assets/site.js
+      2518  _server/web/contact.html
+     13362  _server/web/dashboard.css
+      8751  _server/web/dashboard.html
+      8007  _server/web/dashboard.js
+      2736  _server/web/download.html
+      4863  _server/web/eula.html
+      4346  _server/web/faq.html
+      2632  _server/web/index.html
+      4800  _server/web/panel.css
+      3750  _server/web/panel.html
+      2705  _server/web/panel.js
+      5702  _server/web/privacy.html
+      5976  _server/web/security.html
+      8159  _server/web/style.css
+      4545  _server/web/terms.html
+      3740  _server/web/trust.css
+      2295  _server/web/version-history.html
+
+## SHA-256
+18dc73a5320d59ec60cd3a1242fa60487ca975a636a5705770d3867a58db7ee6  _server/.env.example
+08241fc69f0e0bfcf8dedce189ccc0228679988f93c1aef2348e67908740eab6  _server/ARCHIVE-MANIFEST.txt
+f4a7e362a82cf06e2658f63db0f89afba085f1689460affc82676cfb5711e9d3  _server/README.md
+13e69f0b20a34a96231140a7a501cb512f88573965f8b34aad680d26e6e3f9ac  _server/auth.go
+3e51de8f3f330bfd2d87f3a9588902e14e21430b3cc01e7de4047ad97ec6ace6  _server/auth_test.go
+0ea0845a271414b77694441cb9411700774e9172e36a213b24969341ae984903  _server/cosmetics.go
+d2eeb859e11e43746d401b4df66137b264745d526bdc9e55a582ed2d31cf1e91  _server/main.go
+64083782d31b6a6d6dca8412efa9457949ad715f2e31ccb3258f2fb25b8a923b  _server/server/COSMETICS-API.md
+90b0530b47080be659523546eaafef3ff4afe995269d13707fb5591bb931a58b  _server/server/DEPLOY-TLS.md
+648e8d41fdf77d7b1a9cfa2ee98fdee223ac5acb0745e441ff03098b8451cb4f  _server/server/HOST-ROUTING.md
+a669ff69628a5b73e73eacad82d82000147abeed9ca988a60d8ab46c0b291594  _server/server/HTTPS-FIX.md
+2b029424efc92f11ff617b179f0eb7f7605f07f4b4b702e981e37e13e3847fb5  _server/server/PANEL-SETUP.md
+9ebafa6194f251a9cd764a289f2366c0b3f52e7b291bac77aef4980b582e2b61  _server/server/PLUGGED-HOST.md
+e00e11bbd5b2e9313b9036337c2d90be380b63332f60bc24de200b158a12caac  _server/server/edge.env.example
+5f0b01db0011c0097b96b409b2351db2554060d55b2a3a31a82d98aa3e5e1afb  _server/server/mysql-schema.sql
+a5e12f39110dcb8b0d7cf6a8e16935d5f3531208b95d20d748697d27c8806a08  _server/site_security.go
+76bb41eedc4881a60fa4726ffa796fe60c501239d447d8c4956c4213384be9ea  _server/site_security_test.go
+2420f465182f2a3b2fe2153911a755612daa763d28ab53cf713b74fc9066537b  _server/web/README.md
+680167f1b8c878dbcc7db8b45d8b146819587411c370e2420fabb16503d2852e  _server/web/assets/capes/cape-classic-blue.png
+4177b1cf6295b90d51188be1a76a8ad324d95949bdd1e7fe1a84485283c13b86  _server/web/assets/capes/cape-nebula-aurora.png
+5a4dfaa3cc73b9350ea53aa9cb2972f2c87370e62dbfe440db8a153b5e25d8de  _server/web/assets/capes/cape-nebula-eclipse.png
+fcb041a16a4e545dafe48b3c97c284c3dee8e9ad07bc023449ce2d6d25657465  _server/web/assets/minecraft-landscape.webp
+21a2af7220420a3c41578670a9208564869001caa5c031f856b160403e0af2a5  _server/web/assets/nebula-mark.png
+21e695d0a7c01d18c5bc4175ce033bfed219607e61deffa6ad775bfe0e92236c  _server/web/assets/site.js
+a55ee1b3b8dbaade5c313632393ffd1c85de540c7565674bbdce71ed09d53db3  _server/web/contact.html
+7dee75d37ddc7c97632e6716f2bb8ebf51cfa120677e77019227579aecc11388  _server/web/dashboard.css
+c54793c321c6575b4b7aaa79b00b3f13e94853dcd05f06662140b70f0a898034  _server/web/dashboard.html
+27a81dc01fa7e0458c7675b0f708894b5c4cc25ca12283533ff266c466bd5522  _server/web/dashboard.js
+0215fc56cc2cf151c6b06914dafab2c43893e97c5f6ff8e31bfb18fbb6d37303  _server/web/download.html
+737fe338102255006edc4647b0e031638c9c7b911eda691f1a391065108c19f9  _server/web/eula.html
+239ebcdff56b51894d6485cdaf9c2c411bbacb2f42295c0d2b7d9c7c4d34b941  _server/web/faq.html
+0ec9e3ae7055b206549025678aae480afd658d21a9e7622520d80308b6544050  _server/web/index.html
+a3dbf9299a519ca8b889a92852bed8ea41555ea555a5868ad7cd82c0fc11cbf4  _server/web/panel.css
+ed7b63003ca0baa9615290be4ecd956ab42535c8f0c570fce0dd3c6832d352f8  _server/web/panel.html
+00bca25a1f77d43ba6496ea998f06c9b1be55ab078dbd3377b678331d00941da  _server/web/panel.js
+9b32fd188fc15d883b271ca895b21b538aae6f5714bc8efec04f4e280139c97e  _server/web/privacy.html
+9b95fa0cbe78f7778a7c390aa391a66aa873a51d51609e8fe8924385f69b86ea  _server/web/security.html
+a4e5358512fd6fa5b29728c48c739dcf83a48b33f878ea511f9ffc973d81ff80  _server/web/style.css
+bd4ebab0b1855f3d26bb3fe26458c72f8ea1bf6025bba0905807a8b2a0f01036  _server/web/terms.html
+3ffa973438ce809099dfe1affa8b0c47d8f37c0cfb5099f0915b18339cd956e1  _server/web/trust.css
+8988cb6fef8ffbc6ffd27e26f7f643be5142ecbb575f699bb14cedbb7e57c89d  _server/web/version-history.html

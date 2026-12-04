@@ -1,0 +1,44 @@
+
+.trust-page { background: linear-gradient(rgba(7,12,20,.91),rgba(7,12,20,.96)), url("/assets/minecraft-landscape.webp") center/cover fixed, #0a0e16; }
+.trust-main { width: min(1040px, calc(100% - 48px)); margin: 0 auto; padding: 58px 0 76px; flex: 1; }
+.trust-hero { padding: 36px 38px; border: 1px solid rgba(100,170,230,.2); border-radius: 12px; background: linear-gradient(115deg, rgba(17,34,53,.96), rgba(13,22,34,.94)); box-shadow: 0 18px 60px rgba(0,0,0,.16); }
+.eyebrow, .card-index { color: #58b4ff; font-size: 10px; font-weight: 800; letter-spacing: 2px; }
+.trust-hero h1 { margin: 12px 0 12px; font-size: clamp(30px, 5vw, 48px); line-height: 1.12; letter-spacing: -1.8px; }
+.trust-hero > p:not(.eyebrow) { max-width: 760px; margin: 0; color: #aab8c9; font-size: 15px; line-height: 1.8; }
+.trust-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 24px; color: #75879c; font-size: 10px; }
+.trust-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; margin-top: 16px; }
+.trust-card, .trust-note, .faq-item { border: 1px solid rgba(173,198,228,.13); border-radius: 9px; background: rgba(16,23,34,.88); }
+.trust-card { padding: 23px 24px; }
+.trust-card h2, .trust-note h2 { margin: 10px 0 9px; font-size: 17px; letter-spacing: -.3px; }
+.trust-card p, .trust-note p, .faq-item p { margin: 8px 0; color: #a2b0c1; font-size: 13px; line-height: 1.8; }
+.trust-card a, .trust-note a, .faq-item a { color: #66baff; text-decoration: underline; text-decoration-color: rgba(102,186,255,.35); text-underline-offset: 3px; }
+.trust-card a:hover, .trust-note a:hover, .faq-item a:hover { color: #a2d8ff; }
+.trust-note { margin-top: 16px; padding: 25px 27px; }
+.trust-note h2 { margin-top: 0; }
+.trust-note ul { padding-left: 20px; color: #a2b0c1; font-size: 13px; line-height: 1.9; }
+.status-label { display: inline-flex; align-items: center; padding: 6px 10px; border: 1px solid rgba(143,164,190,.24); border-radius: 999px; color: #b0bfd0; background: rgba(143,164,190,.08); font-size: 10px; font-weight: 700; }
+.status-list { display: grid; gap: 9px; margin-top: 16px; }
+.status-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 18px 21px; border: 1px solid rgba(173,198,228,.13); border-radius: 8px; background: rgba(16,23,34,.88); }
+.status-row div { display: grid; gap: 4px; }
+.status-row b { font-size: 13px; }
+.status-row small, .trust-footnote { color: #77899e; font-size: 11px; }
+.trust-footnote { margin-top: 16px; line-height: 1.7; }
+.warning-text { padding: 12px 14px; border-left: 2px solid #d5a34d; background: rgba(213,163,77,.07); color: #d7c29d !important; }
+.faq-item { margin-top: 10px; padding: 0 20px; }
+.faq-item summary { padding: 18px 0; color: #e6eef8; font-size: 13px; font-weight: 700; cursor: pointer; list-style: none; }
+.faq-item summary::-webkit-details-marker { display: none; }
+.faq-item summary::after { content: "+"; float: right; color: #58b4ff; font-size: 18px; font-weight: 400; }
+.faq-item[open] summary::after { content: "−"; }
+.faq-item p { margin: 0 0 18px; }
+.legal-copy .trust-note + .trust-note { margin-top: 10px; }
+.legal-copy code { color: #8bcaff; }
+@media (max-width: 700px) {
+  .trust-main { width: calc(100% - 36px); padding: 34px 0 50px; }
+  .trust-hero { padding: 27px 23px; }
+  .trust-hero > p:not(.eyebrow) { font-size: 13px; }
+  .trust-grid { grid-template-columns: 1fr; }
+  .trust-card { padding: 20px; }
+  .trust-note { padding: 21px; }
+  .status-row { align-items: flex-start; flex-direction: column; gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }

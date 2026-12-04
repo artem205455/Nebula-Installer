@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0e16"><meta name="description" content="Безопасность Nebula Client: загрузки, проверка файлов, аккаунты и данные.">
+  <title>Центр безопасности | Nebula</title><link rel="icon" href="/assets/nebula-mark.png">
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/trust.css">
+</head>
+<body class="trust-page">
+  <header class="site-header"><a class="brand" href="/"><img src="/assets/nebula-mark.png" alt="" class="brand-mark"><span>Nebula <b>Client</b></span></a>
+    <nav class="nav" aria-label="Основная навигация"><a href="/">Главная</a><a href="/download.html">Скачать</a><details class="nav-more"><summary>Инфо</summary><div class="nav-menu"><a class="active" href="/security">Безопасность</a><a href="/version-history">История версий</a><a href="/faq">FAQ</a><a href="/privacy">Конфиденциальность</a><a href="/terms">Условия</a><a href="/eula">Лицензия</a><a href="/contact">Контакты</a></div></details><a class="nav-panel" href="/login">Личный кабинет</a></nav>
+  </header>
+  <main class="trust-main">
+  <section class="trust-hero">
+    <p class="eyebrow">NEBULA / SECURITY</p>
+    <h1>Безопасность</h1>
+    <p>Здесь собрана информация о загрузках, установщике и защите аккаунта Nebula.</p>
+    <div class="trust-meta"><span>Информация о проекте</span><span>Обновлено: 30 ноября 2026</span></div>
+  </section>
+  <section class="trust-grid">
+    <article class="trust-card"><span class="card-index">01</span><h2>Где скачивать</h2><p>Скачивайте Nebula только с <a href="/download.html">официальной страницы</a>. Не запускайте файлы, полученные из личных сообщений или со сторонних сайтов.</p><p><a href="https://installer.nebula.xyz.ci/installer/stable/NebulaInstaller.exe.sha256">Файл контрольной суммы установщика (SHA-256)</a>.</p></article>
+    <article class="trust-card"><span class="card-index">02</span><h2>Проверка файлов</h2><p>SHA-256 позволяет проверить, совпадает ли скачанный файл с опубликованной контрольной суммой. Лаунчер также проверяет хеш загружаемого пакета по манифесту.</p><p>Совпадение хеша подтверждает целостность файла относительно опубликованного значения, но не заменяет проверку самого приложения.</p></article>
+    <article class="trust-card"><span class="card-index">03</span><h2>Установщик</h2><p>Установщик выполняет операции, необходимые для установки Nebula. В процессе он может обращаться к PowerShell.</p><p>Не отключайте защиту Windows и не запускайте установщик, если источник файла вызывает сомнения.</p></article>
+    <article class="trust-card"><span class="card-index">04</span><h2>Аккаунт</h2><p>Пароли не хранятся в базе в открытом виде. Для проверки пароля используется PBKDF2-HMAC-SHA256. Токены сессий в базе представлены в виде HMAC-хеша.</p><p>Сессионная cookie использует HttpOnly и SameSite=Lax; Secure включён по умолчанию. Срок сессии — семь дней.</p></article>
+    <article class="trust-card"><span class="card-index">05</span><h2>Подтверждение почты</h2><p>Для регистрации нужны никнейм, адрес электронной почты и пароль. До подтверждения адреса регистрационная заявка хранится отдельно и истекает через пять минут.</p><p>Письма подтверждения отправляются через Mailjet. Не пересылайте другим людям ссылки подтверждения и данные для входа.</p></article>
+    <article class="trust-card"><span class="card-index">06</span><h2>Ограничения</h2><p>Мы публикуем только те сведения о безопасности, которые можем подтвердить.</p><p>О том, какие данные обрабатываются, читайте в <a href="/privacy">политике конфиденциальности</a>.</p></article>
+  </section>
+  <section class="trust-note"><h2>Сообщить о проблеме</h2><p>Отдельный адрес для сообщений об уязвимостях пока не опубликован. Не отправляйте пароли, токены, API-ключи или приватные ключи через открытые комментарии. Доступные способы связи указаны на <a href="/contact">странице контактов</a>.</p></section>
+</main>
+  <footer class="site-footer"><span>© 2026 Nebula Client</span><nav class="footer-links" aria-label="Документы"><a href="/version-history">Версии</a><a href="/faq">FAQ</a><a href="/privacy">Конфиденциальность</a><a href="/terms">Условия</a><a href="/eula">EULA</a><a href="/contact">Контакты</a></nav></footer>
+</body></html>
