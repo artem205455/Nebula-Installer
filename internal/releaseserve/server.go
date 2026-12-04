@@ -268,13 +268,16 @@ func allowedAsset(component Component, name string) (string, bool) {
 		return kindManifest, true
 	}
 	prefix := "nebula-" + component.Name + "-"
-	if !strings.HasPrefix(name, prefix) || !validAssetName(name) {
+	if !strings.HasPrefix(name, prefix) && name != "1.8.9.jar" {
 		return "", false
 	}
-	// A component's package is a packed tree, and the client also publishes its
-	// mod jar — the file the launcher installs as it is. The manifest the server
-	// serves names the file, so both are streamed; the launcher stays zip-only,
-	// because an application is not a jar.
+	if !validAssetName(name) {
+		return "", false
+	}
+	// A component's package is a packed tree, and the client publishes its mod
+	// jar too — `1.8.9.jar`, the file the launcher installs into its own
+	// folder. The manifest the server serves names the file, so both are streamed;
+	// the launcher stays zip-only, because an application is not a jar.
 	lower := strings.ToLower(name)
 	if strings.HasSuffix(lower, ".zip") {
 		return kindPackage, true
