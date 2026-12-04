@@ -237,6 +237,12 @@ const (
 	kindPackage  = "package"
 )
 
+// clientJarName is the mod jar the client publishes under the game's own name:
+// `1.8.9.jar`, the file the launcher installs as `.nebula/client/1.8.9.jar`.
+// It is the Nebula Client for Minecraft 1.8.9, not a vanilla Minecraft jar,
+// and it is the one asset name that belongs to the client alone.
+const clientJarName = "1.8.9.jar"
+
 // notAnAsset explains what the component does publish, so a caller sees the real
 // names. A component without a manifest (the installer) publishes two fixed
 // files, and a message about a manifest would be wrong for it.
@@ -267,14 +273,23 @@ func allowedAsset(component Component, name string) (string, bool) {
 	if name == component.ManifestName {
 		return kindManifest, true
 	}
+	// A component publishes `nebula-<name>-<version>.<ext>`; the client also
+	// publishes its mod jar under the game's own name — `1.8.9.jar`, the file
+	// the launcher installs into `.nebula/client/`. That name belongs to the
+	// client alone: an application is not a jar, so the launcher stays zip-only,
+	// and no other component may take the client's jar name.
 	prefix := "nebula-" + component.Name + "-"
-	if !strings.HasPrefix(name, prefix) || !validAssetName(name) {
+	client_jar := component.Name == "client" && name == clientJarName
+	if !strings.HasPrefix(name, prefix) && !client_jar {
 		return "", false
 	}
-	// A component's package is a packed tree, and the client also publishes its
-	// mod jar — the file the launcher installs as it is. The manifest the server
-	// serves names the file, so both are streamed; the launcher stays zip-only,
-	// because an application is not a jar.
+	if !validAssetName(name) {
+		return "", false
+	}
+	// A component's package is a packed tree, and the client publishes its mod
+	// jar too — `1.8.9.jar`, the file the launcher installs into its own
+	// folder. The manifest the server serves names the file, so both are streamed;
+	// the launcher stays zip-only, because an application is not a jar.
 	lower := strings.ToLower(name)
 	if strings.HasSuffix(lower, ".zip") {
 		return kindPackage, true

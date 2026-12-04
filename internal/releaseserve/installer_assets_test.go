@@ -25,6 +25,46 @@ func TestInstallerReleaseAssetAllowlist(t *testing.T) {
 	}
 }
 
+func TestClientReleaseAssetAllowlist(t *testing.T) {
+	client := Component{Name: "client", ManifestName: "client-manifest.json"}
+	launcher := Component{Name: "launcher", ManifestName: "launcher-manifest.json"}
+	tests := []struct {
+		component Component
+		name      string
+		kind      string
+		ok        bool
+	}{
+		{component: client, name: "client-manifest.json", kind: kindManifest, ok: true},
+		// 1.8.9.jar is the Nebula Client's own file name: the launcher
+		// installs it as .nebula/client/1.8.9.jar, and the server streams it.
+		{component: client, name: clientJarName, kind: kindPackage, ok: true},
+		{component: client, name: "nebula-client-1.0.0.jar", kind: kindPackage, ok: true},
+		{component: client, name: "nebula-client-1.0.0.zip", kind: kindPackage, ok: true},
+		{component: client, name: "1.8.9.jar.sha256", ok: false},
+		{component: client, name: "client-manifest.json.bak", ok: false},
+		{component: client, name: "../1.8.9.jar", ok: false},
+		// A launcher ZIP is still a zip: the jar name belongs to the client,
+		// because an application is not a jar.
+		{component: launcher, name: clientJarName, ok: false},
+		{component: launcher, name: "nebula-launcher-1.0.0.jar", ok: false},
+		{component: launcher, name: "nebula-launcher-1.0.0.zip", kind: kindPackage, ok: true},
+		{component: launcher, name: "launcher-manifest.json", kind: kindManifest, ok: true},
+		// The installer publishes two fixed files and no jar at all.
+		{component: Component{Name: "installer"}, name: clientJarName, ok: false},
+		{component: Component{Name: "installer"}, name: "NebulaInstaller.exe", kind: kindPackage,
+			ok: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.component.Name+"/"+tt.name, func(t *testing.T) {
+			kind, ok := allowedAsset(tt.component, tt.name)
+			if ok != tt.ok || kind != tt.kind {
+				t.Fatalf("allowedAsset(%s, %q) = (%q, %v), want (%q, %v)",
+					tt.component.Name, tt.name, kind, ok, tt.kind, tt.ok)
+			}
+		})
+	}
+}
+
 func TestInstallerContentTypes(t *testing.T) {
 	tests := map[string]string{
 		"NebulaInstaller.exe": "application/vnd.microsoft.portable-executable",
