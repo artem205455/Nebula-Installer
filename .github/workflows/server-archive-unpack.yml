@@ -1,0 +1,58 @@
+name: server-archive-unpack
+
+# Temporary: unpacks the uploaded Nebula Server archive on a branch, so the
+# sources can be read from a device that has no shell. It publishes nothing,
+# creates no release and changes no other branch.
+
+on:
+  push:
+    branches: ["server-audit/import"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: server-archive-unpack
+  cancel-in-progress: true
+
+jobs:
+  unpack:
+    name: unpack
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Unpack the archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f server-archive.zip
+          rm -rf _server
+          mkdir -p _server
+          unzip -q -o server-archive.zip -d _server
+          rm -f server-archive.zip
+          {
+            echo "# Nebula Server: the archive, as it unpacked"
+            echo
+            find _server -type f -printf '%10s  %p\n' | sort -k2
+            echo
+            echo "## SHA-256"
+            find _server -type f -print0 | sort -z | xargs -0 sha256sum
+          } > _server/ARCHIVE-MANIFEST.txt
+          cat _server/ARCHIVE-MANIFEST.txt
+
+      - name: Publish the extracted tree on a branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "nebula-archive"
+          git config user.email "nebula-archive@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to publish"
+          else
+            git commit -m "Unpack the uploaded Nebula Server archive"
+          fi
+          git push origin HEAD:server-audit/read
