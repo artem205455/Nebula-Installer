@@ -56,4 +56,4 @@ jobs:
           else
             git commit -m "Unpack the uploaded Nebula Server archive"
           fi
-          git push origin HEAD:server-audit/read
+          git push --force origin HEAD:server-audit/read
