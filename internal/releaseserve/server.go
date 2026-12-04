@@ -245,9 +245,12 @@ func notAnAsset(component Component, name string) string {
 		return fmt.Sprintf("%s is not a file of the %s release; it publishes %s and %s",
 			quoteName(name), component.Name, quoteName(InstallerAsset), quoteName(InstallerChecksum))
 	}
+	packages := "nebula-" + component.Name + "-<version>.zip"
+	if component.Name == "client" {
+		packages = "nebula-client-<version>.jar (or the older .zip package)"
+	}
 	return fmt.Sprintf("%s is not an asset of the %s release; it publishes %s and %s",
-		quoteName(name), component.Name, quoteName(component.ManifestName),
-		quoteName("nebula-"+component.Name+"-<version>.zip"))
+		quoteName(name), component.Name, quoteName(component.ManifestName), quoteName(packages))
 }
 
 // allowedAsset decides whether a requested name is something this component's
@@ -265,7 +268,18 @@ func allowedAsset(component Component, name string) (string, bool) {
 		return kindManifest, true
 	}
 	prefix := "nebula-" + component.Name + "-"
-	if strings.HasPrefix(name, prefix) && strings.HasSuffix(strings.ToLower(name), ".zip") && validAssetName(name) {
+	if !strings.HasPrefix(name, prefix) || !validAssetName(name) {
+		return "", false
+	}
+	// A component's package is a packed tree, and the client also publishes its
+	// mod jar — the file the launcher installs as it is. The manifest the server
+	// serves names the file, so both are streamed; the launcher stays zip-only,
+	// because an application is not a jar.
+	lower := strings.ToLower(name)
+	if strings.HasSuffix(lower, ".zip") {
+		return kindPackage, true
+	}
+	if component.Name == "client" && strings.HasSuffix(lower, ".jar") {
 		return kindPackage, true
 	}
 	return "", false
