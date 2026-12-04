@@ -48,9 +48,11 @@ func TestGameCosmeticsAnswersTheChosenProfile(t *testing.T) {
 	_, microsoftSession := seedGameUser(t, microsoft, microsoftNick, store.AccountMicrosoft)
 	officialSkin := "https://textures.minecraft.net/texture/1111111111111111111111111111111111111111111111111111111111111111"
 	officialCape := "https://textures.minecraft.net/texture/2222222222222222222222222222222222222222222222222222222222222222"
+	// The route records them and has nothing to answer with, so the success is
+	// a 204 with no body, as every other write of this service answers.
 	wantStatus(t, microsoft.request(t, http.MethodPost, "/v1/me/official",
 		map[string]string{"skin": officialSkin, "cape": officialCape},
-		bearer(microsoftSession.Access)), http.StatusOK)
+		bearer(microsoftSession.Access)), http.StatusNoContent)
 
 	answer := microsoft.get(t, "/client/cosmetics?nick="+microsoftNick, nil)
 	wantStatus(t, answer, http.StatusOK)
@@ -185,16 +187,18 @@ func TestGameCosmeticsRefusesNamesItCannotResolve(t *testing.T) {
 func TestGameCosmeticsRefusesAnAmbiguousName(t *testing.T) {
 	h := newHarness(t)
 	nick := gameNick(t)
-	// One name, two identities: a Microsoft account and a Nebula Account may
-	// both play under it, so which one the answer is about cannot be known and
-	// no answer is given. The uniqueness of a name is inside one type, which is
-	// what the schema keeps.
-	seedGameUser(t, h, nick, store.AccountMicrosoft)
+	// One name, two rows of the same identity: the earlier release's type for an
+	// account without Minecraft and this one's are read as the same Nebula
+	// Account, so which of the two a player is cannot be known and no answer is
+	// given. A Microsoft account of the same name is not part of this: the type
+	// in the question is what tells the two identities apart, and the lookup
+	// filters by it.
 	seedGameUser(t, h, nick, store.AccountNebula)
+	seedGameUser(t, h, nick, store.AccountGuest)
 
-	// Two accounts hold one name, so which one a player is cannot be known
-	// here: the answer names neither of them.
-	resp := h.get(t, "/client/cosmetics?nick="+nick, nil)
+	// Two rows hold one name inside the identity that was asked about: the
+	// answer names neither of them.
+	resp := h.get(t, "/client/cosmetics?nick="+nick+"&type=nebula", nil)
 	wantStatus(t, resp, http.StatusConflict)
 	if code := errorCode(t, resp); code != "ambiguous_nick" {
 		t.Fatalf("error = %q, want ambiguous_nick", code)

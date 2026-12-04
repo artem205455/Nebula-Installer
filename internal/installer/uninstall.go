@@ -27,6 +27,10 @@ type UninstallOptions struct {
 	// process has exited; Windows cannot delete a running executable, and the
 	// installer is sometimes copied into the install folder.
 	ScheduleSelfDelete bool
+	// SelfDeleteFn schedules that removal. It is nil in production (the platform
+	// implementation is used) and injected by a test, so the cases in which a
+	// removal must not be scheduled can be checked on any operating system.
+	SelfDeleteFn func(dir string, pid int) error
 	// Progress receives stage updates. It must not block.
 	Progress func(Progress)
 }
@@ -118,10 +122,16 @@ func Uninstall(opt UninstallOptions) (*UninstallResult, error) {
 		}
 	}
 
-	// Only worth doing when the folder is still there: that is the case where
-	// a file in it — usually the running installer — refused to be deleted.
-	if opt.ScheduleSelfDelete && !res.FilesRemoved {
-		if sdErr := uninstall.ScheduleSelfDelete(dir, os.Getpid()); sdErr != nil {
+	// Only worth doing when the folder is still there and the caller did not ask
+	// to keep it: that is the case where a file in it — usually the running
+	// installer — refused to be deleted. Scheduling a removal after a
+	// keep-the-files uninstall would delete exactly what the caller kept.
+	if opt.ScheduleSelfDelete && !opt.KeepFiles && !res.FilesRemoved {
+		schedule := opt.SelfDeleteFn
+		if schedule == nil {
+			schedule = uninstall.ScheduleSelfDelete
+		}
+		if sdErr := schedule(dir, os.Getpid()); sdErr != nil {
 			res.Warnings = append(res.Warnings, "the folder removal was not scheduled: "+sdErr.Error())
 		} else {
 			res.SelfDeleteQueued = true
@@ -131,8 +141,8 @@ func Uninstall(opt UninstallOptions) (*UninstallResult, error) {
 	// The remembered folder must not point at an installation that is gone, or
 	// the next run offers a folder that no longer exists.
 	if res.FilesRemoved {
-		if rememberErr := paths.RememberInstallDir(paths.DefaultInstallDir()); rememberErr != nil {
-			res.Warnings = append(res.Warnings, "the remembered folder was not updated: "+rememberErr.Error())
+		if rememberErr := paths.ForgetInstallDir(); rememberErr != nil {
+			res.Warnings = append(res.Warnings, "the remembered folder was not cleared: "+rememberErr.Error())
 		}
 	}
 
