@@ -253,7 +253,7 @@ func notAnAsset(component Component, name string) string {
 	}
 	packages := "nebula-" + component.Name + "-<version>.zip"
 	if component.Name == "client" {
-		packages = "nebula-client-<version>.jar (or the older .zip package)"
+		packages = "nebula-client-<version>.zip and 1.8.9.jar"
 	}
 	return fmt.Sprintf("%s is not an asset of the %s release; it publishes %s and %s",
 		quoteName(name), component.Name, quoteName(component.ManifestName), quoteName(packages))
