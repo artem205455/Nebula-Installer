@@ -64,7 +64,7 @@ func testDatabase(t *testing.T) *store.DB {
 	// key here. The rows go in the order the foreign keys require, and the
 	// migrations are left alone.
 	for _, table := range []string{
-		"skin_history", "tokens", "oauth_states", "link_codes", "skins", "users",
+		"friends", "skin_history", "tokens", "oauth_states", "link_codes", "skins", "users",
 	} {
 		if _, err := database.SQL().ExecContext(context.Background(), "DELETE FROM "+table); err != nil {
 			t.Fatalf("empty %s: %v", table, err)

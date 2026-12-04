@@ -94,19 +94,31 @@ func TestMigrateCreatesTheContractSchema(t *testing.T) {
 	requireColumns(t, database, "oauth_states", "state_hash")
 	requireColumns(t, database, "users", "official_skin")
 	requireColumns(t, database, "users", "official_cape")
+	// The friends list of §10: both ends of the pair, and the day it was made.
+	requireColumns(t, database, "friends", "user_id")
+	requireColumns(t, database, "friends", "friend_id")
+	requireColumns(t, database, "friends", "created_at")
 
 	var applied int
 	if err := database.SQL().QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("read schema_migrations: %v", err)
 	}
-	// Every embedded migration is recorded once, and the second start
-	// above applied nothing: 0001 creates the schema, 0002 adds the digest
-	// of a linking code, 0003 adds the cape catalog, 0004 widens the
-	// account type, 0005 added the licence and its devices, 0006 adds the
-	// named accounts and their official cosmetics, and 0007 removes the
-	// licence and its devices again.
-	if applied != 7 {
-		t.Fatalf("schema_migrations holds %d rows, want 7", applied)
+	// Every embedded migration is recorded once, and the second start above
+	// applied nothing: 0001 creates the schema, 0002 adds the digest of a
+	// linking code, 0003 adds the cape catalog, 0004 widens the account type,
+	// 0005 added the licence and its devices, 0006 adds the named accounts and
+	// their official cosmetics, 0007 removes the licence and its devices
+	// again, and 0008 adds the friends list.
+	//
+	// The expected count is the set of migrations this build carries, not a
+	// number written here: a step that exists and was not applied is what this
+	// check is for, and a literal would fail on every honest addition instead.
+	migrations, err := loadMigrations()
+	if err != nil {
+		t.Fatalf("loadMigrations: %v", err)
+	}
+	if applied != len(migrations) {
+		t.Fatalf("schema_migrations holds %d rows, want %d", applied, len(migrations))
 	}
 }
 

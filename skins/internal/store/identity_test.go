@@ -911,7 +911,7 @@ func TestARefreshRacingALogoutEndsRevoked(t *testing.T) {
 // order the foreign keys require, and the migrations are left alone.
 func emptyTestData(ctx context.Context, database *DB) error {
 	for _, table := range []string{
-		"skin_history", "tokens", "oauth_states", "link_codes", "skins", "users",
+		"friends", "skin_history", "tokens", "oauth_states", "link_codes", "skins", "users",
 	} {
 		if _, err := database.SQL().ExecContext(ctx, "DELETE FROM "+table); err != nil {
 			return err
