@@ -224,6 +224,8 @@ func cmdManifest(args []string) error {
 	packageKeyID := fs.String("package-key-id", "", "key id of the AES key")
 	prefix := fs.String("prefix", "", "folder inside the archive, if it was packed with one")
 	out := fs.String("out", "", "output file (default dist/<component>-manifest.json)")
+	formatFlag := fs.String("format", "zip",
+		"package format: zip (a packed tree) or jar (the mod itself)")
 	allowPlainHTTP := fs.Bool("allow-plain-http", false,
 		"sign a plain http package URL (the host must be the one -url names)")
 	if err := fs.Parse(args); err != nil {
@@ -233,6 +235,23 @@ func cmdManifest(args []string) error {
 	componentName, entryName, err := resolveComponent(*component, *entrypoint)
 	if err != nil {
 		return fmt.Errorf("manifest: %w", err)
+	}
+	// The format is part of what the signature covers, so it is decided here and
+	// not inferred from a file extension by whoever reads the manifest.
+	format := strings.ToLower(strings.TrimSpace(*formatFlag))
+	switch format {
+	case "zip", "jar":
+	default:
+		return fmt.Errorf("manifest: -format is zip or jar, got %q", *formatFlag)
+	}
+	if format == "jar" && componentName != manifest.ComponentClient {
+		return fmt.Errorf("manifest: a launcher release is a packed application, not a jar")
+	}
+	compression := "deflate"
+	if format == "jar" {
+		// A jar is the file itself: there is no packed tree around it to name a
+		// compression for, and the launcher installs the bytes as they are.
+		compression = ""
 	}
 	info, err := statFile(*pkgPath)
 	if err != nil {
@@ -270,8 +289,8 @@ func cmdManifest(args []string) error {
 			URL:         *packageURL,
 			Size:        info.Size(),
 			SHA256:      sum,
-			Format:      "zip",
-			Compression: "deflate",
+			Format:      format,
+			Compression: compression,
 			Encrypted:   *encrypted,
 			KeyID:       *packageKeyID,
 		},

@@ -285,14 +285,18 @@ func (p Package) ValidateWithPolicy(policy Policy) error {
 		return fmt.Errorf("package sha256 is not hex: %w", err)
 	}
 	switch strings.ToLower(strings.TrimSpace(p.Format)) {
-	case "", "zip":
+	case "", "zip", "jar":
 	default:
-		return fmt.Errorf("unsupported package format %q (only zip is supported)", p.Format)
+		return fmt.Errorf("unsupported package format %q (expected zip or jar)", p.Format)
 	}
 	return nil
 }
 
-// ArchiveFormat returns the normalised archive format, defaulting to zip.
+// ArchiveFormat returns the normalised package format, defaulting to zip for a
+// manifest written before the field existed.
+//
+//	zip  a packed tree — the launcher, or the client package of an older release
+//	jar  the mod jar itself, published as it is
 func (p Package) ArchiveFormat() string {
 	f := strings.ToLower(strings.TrimSpace(p.Format))
 	if f == "" {
