@@ -546,6 +546,11 @@ func assetContentType(name string) string {
 		return "text/plain; charset=utf-8"
 	case strings.HasSuffix(strings.ToLower(name), ".zip"):
 		return "application/zip"
+	case strings.HasSuffix(strings.ToLower(name), ".jar"):
+		// The client publishes its mod under the game's own name, and a jar is
+		// not a zip by name even though the bytes are a zip container: the
+		// launcher saves it as a file, and the type says what it is.
+		return "application/java-archive"
 	default:
 		return "application/octet-stream"
 	}
