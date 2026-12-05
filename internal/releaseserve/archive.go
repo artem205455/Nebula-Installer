@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"sync"
@@ -407,18 +408,19 @@ func formatByName(name string) string {
 }
 
 // packageNameFromURL is the asset name a signed manifest's package URL names.
+// A URL that names no file — a host, a folder, something unparsable — names no
+// package, and a caller that expected one says so.
 func packageNameFromURL(rawURL string) string {
-	trimmed := strings.TrimSpace(rawURL)
-	if trimmed == "" {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Host == "" {
 		return ""
 	}
-	if at := strings.IndexAny(trimmed, "?#"); at >= 0 {
-		trimmed = trimmed[:at]
-	}
-	trimmed = strings.TrimRight(trimmed, "/")
-	at := strings.LastIndex(trimmed, "/")
-	if at < 0 {
+	name := path.Base(parsed.Path)
+	if name == "" || name == "." || name == "/" {
 		return ""
 	}
-	return trimmed[at+1:]
+	if strings.ContainsAny(name, `/\`) {
+		return ""
+	}
+	return name
 }

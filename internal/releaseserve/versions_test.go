@@ -292,10 +292,13 @@ func TestVersionsReportsABrokenChecksumManifest(t *testing.T) {
 // The installer's own release, so an installed copy can tell whether it is out
 // of date: one binary, and the checksum the release publishes beside it.
 func TestVersionsDescribesTheInstallerRelease(t *testing.T) {
-	setup := newTestServer(t, nil)
 	// The shared fixture serves the launcher and the client; the installer's own
-	// release is what an installed copy asks about, so it is put here.
+	// release is what an installed copy asks about, so it is named here.
 	const key = "artem205455/Nebula-Installer@installer-stable"
+	setup := newTestServer(t, func(c *Config) {
+		c.Installer = Component{Name: "installer", Repo: "artem205455/Nebula-Installer",
+			Tag: "installer-stable"}
+	})
 	if setup.fake.releases[key] == nil {
 		setup.fake.releases[key] = &fakeRelease{tag: "installer-stable", assets: map[string][]byte{}}
 	}
