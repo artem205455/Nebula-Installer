@@ -1,5 +1,19 @@
 # Nebula Installer — Windows
 
+## Supported and tested operating systems
+
+**Supported:** Windows 10 x64, Windows 11 x64.
+
+**Tested:** Windows 11 x64 only.
+
+Windows 10 x86 (32-bit) is **not supported**. The installer and the launcher are
+Wails v2 applications, and Wails v2 ships only `windows/amd64` and `windows/arm64`
+targets — there is no `windows/386` build. Because the launcher is mandatory,
+32-bit Windows cannot run the product. This is a technical limit, not a decision
+to drop features; the installer refuses a 32-bit launcher package before writing
+it to disk (`internal/pearch`, `internal/platform`). The precise reasoning is in
+[docs/PLATFORMS.md](docs/PLATFORMS.md).
+
 The installer for **Nebula Launcher**: a small, self-contained Wails application.
 It puts `Nebula.exe` on disk, creates the shortcut and stops there.
 
