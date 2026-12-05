@@ -44,6 +44,11 @@ type Server struct {
 
 	mu    sync.RWMutex
 	cache map[string]cachedAsset
+	// versionsCache holds the answer of one component's versions.json, and
+	// packageCache one package's file list, both for AssetCacheTTL. They hold
+	// metadata only: a download is always a fresh stream.
+	versionsCache map[string]cachedVersions
+	packageCache  map[string]cachedShape
 
 	now func() time.Time
 }
@@ -56,12 +61,14 @@ func New(cfg Config, logger *slog.Logger) *Server {
 		logger = slog.Default()
 	}
 	return &Server{
-		cfg:   cfg,
-		gh:    NewGitHub(cfg.APIBase, cfg.Token, cfg.Version),
-		log:   logger,
-		site:  nebulaweb.Handler(),
-		cache: make(map[string]cachedAsset),
-		now:   time.Now,
+		cfg:           cfg,
+		gh:            NewGitHub(cfg.APIBase, cfg.Token, cfg.Version),
+		log:           logger,
+		site:          nebulaweb.Handler(),
+		cache:         make(map[string]cachedAsset),
+		versionsCache: make(map[string]cachedVersions),
+		packageCache:  make(map[string]cachedShape),
+		now:           time.Now,
 	}
 }
 
@@ -91,6 +98,11 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle(method+" "+ClientPrefix+"/", client)
 	}
 	mux.HandleFunc("GET /installer/stable/installer-info.json", s.handleInstallerInfo)
+	// The releases a component publishes, with the real files each one carries.
+	// It is metadata a launcher reads before it installs — which version is
+	// current and which paths its package holds — never authority: what may be
+	// installed is decided by the signed manifest and the package's SHA-256.
+	mux.HandleFunc("GET /{component}/versions.json", s.handleVersions)
 	mux.HandleFunc("GET /{component}/stable/{asset}", s.handleAsset)
 	mux.HandleFunc("GET /", s.handleSite)
 	return s.withLogging(s.withRecovery(mux))
@@ -147,11 +159,18 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 			)
 			continue
 		}
-		routes = append(routes, routeInfo{
-			Path:        "/" + component.Name + "/stable/" + component.ManifestName,
-			Component:   component.Name,
-			ContentType: "application/json; charset=utf-8",
-		})
+		routes = append(routes,
+			routeInfo{
+				Path:        "/" + component.Name + "/stable/" + component.ManifestName,
+				Component:   component.Name,
+				ContentType: "application/json; charset=utf-8",
+			},
+			routeInfo{
+				Path:        "/" + component.Name + "/versions.json",
+				Component:   component.Name,
+				ContentType: "application/json; charset=utf-8",
+			},
+		)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":           "nebula-server",
@@ -365,12 +384,17 @@ func (s *Server) resolve(ctx context.Context, component Component, name string) 
 // manifestDoc is the part of a signed manifest the server inspects. The bytes
 // are still served verbatim: nothing here is re-serialised.
 type manifestDoc struct {
-	Schema    int    `json:"schema"`
-	Component string `json:"component"`
-	Version   string `json:"version"`
-	Package   struct {
-		URL  string `json:"url"`
-		Size int64  `json:"size"`
+	Schema     int    `json:"schema"`
+	Component  string `json:"component"`
+	Channel    string `json:"channel"`
+	Version    string `json:"version"`
+	ReleasedAt string `json:"released_at"`
+	Notes      string `json:"notes"`
+	Package    struct {
+		URL    string `json:"url"`
+		Size   int64  `json:"size"`
+		SHA256 string `json:"sha256"`
+		Format string `json:"format"`
 	} `json:"package"`
 }
 
