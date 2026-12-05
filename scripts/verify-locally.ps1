@@ -12,7 +12,9 @@
 # copy of the checks, in Go or in JavaScript.
 #
 # What it needs beforehand:
-#   * Go 1.25.13+ in PATH                        (go version)
+#   * Go 1.26+ in PATH                          (go version; the Wails v2
+#                                                release this module requires
+#                                                declares go 1.26)
 #   * JDK 8 and Gradle 2.14.1                     (for the client)
 #   * MySQL, if the skins tests are wanted        (set SKINS_TEST_DSN)
 #   * optionally govulncheck and gitleaks in PATH

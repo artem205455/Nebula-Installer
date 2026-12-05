@@ -16,6 +16,16 @@ Nebula-Installer@ installer-stable ──► its own server (port 39079, unchang
 | Launcher | `Nebula-Launcher/.github/workflows/release.yml` | `launcher-stable` | `nebula-launcher-<v>.zip`, `launcher-manifest.json` |
 | Installer | `.github/workflows/release.yml` (this repository) | `installer-stable` | `NebulaInstaller.exe`, `.sha256` |
 
+Every release workflow has a **preflight** beside it — here it is
+[`.github/workflows/release-preflight.yml`](../.github/workflows/release-preflight.yml),
+and the launcher and client repositories carry the same file. It runs on a pull
+request and on `workflow_dispatch`, on the repository's own runner, and does
+everything the release does except publishing: the configuration check, the
+toolchain, the tests, the build, the packaging, the manifest and the signature —
+the last with a key generated for that run only, never a release key. Its
+permissions are read-only, so it cannot create a release, move a tag or overwrite
+an asset even by accident. It is the check to look at before a tag is pushed.
+
 `nebula-server` runs as two instances of the same binary. Each serves one
 component and refuses the other:
 

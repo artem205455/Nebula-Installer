@@ -107,9 +107,12 @@ func TestMeAnswersTheCallersProfile(t *testing.T) {
 		t.Fatalf("Cache-Control = %q, want no-store", got)
 	}
 	answer := decodeBody[meResponse](t, recorder)
+ audit/code-fixes
 	// The answer names the account the token belongs to, under the name the
 	// harness gave it: the shared database keeps one account of a type per name,
 	// so a fixed one would already be taken.
+
+ main
 	if answer.User.UUID != user.NebulaUUID.String() || answer.User.Name != user.DisplayName {
 		t.Fatalf("unexpected user: %+v", answer.User)
 	}

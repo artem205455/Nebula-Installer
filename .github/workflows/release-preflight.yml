@@ -1,0 +1,134 @@
+name: Release preflight
+
+# Everything `release.yml` does, except publishing it.
+#
+# `release.yml` checks the installer version against wails.json and against the
+# tag, checks the manifest address, compiles the installer with the project's own
+# icon, writes the checksum and proves that the icon inside the executable is the
+# Nebula mark. This workflow runs exactly those steps, so a pull request shows a
+# release that cannot build — or an icon that regressed — before a tag exists.
+#
+# It cannot publish: read-only permissions, no `gh release`, no upload, and no
+# signing key is read. The last step says what was skipped, so a reader of the
+# run is never left thinking a release happened.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-preflight-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    name: release-preflight
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 45
+    env:
+      # The address a released installer carries. `release.yml` refuses to
+      # publish anything else; here it is only compared with what the build is
+      # given.
+      PRODUCTION_MANIFEST_URL: https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json
+      LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configure runner temporary directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp"
+          printf 'TMPDIR=%s\nGOTMPDIR=%s\n' "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+          cache: true
+
+      - name: Resolve modules
+        run: go mod tidy
+
+      - name: Vet
+        run: go vet ./internal/... ./cmd/...
+
+      - name: Test
+        run: go test -race -count=1 ./internal/... ./cmd/...
+
+      # What the release needs before it can publish at all: one version in two
+      # files, and the production manifest address. A tag is checked against
+      # these later; a pull request has no tag, so the two files are checked
+      # against each other here.
+      - name: Check the release configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          declared="$(sed -n 's/^[[:space:]]*InstallerVersion[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' internal/config/config.go | head -n1)"
+          product="$(sed -n 's/.*"productVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' wails.json | head -n1)"
+          if [ -z "$declared" ] || [ -z "$product" ]; then
+            echo "::error::cannot read the installer version from internal/config/config.go or wails.json"
+            exit 1
+          fi
+          if [ "$declared" != "$product" ]; then
+            echo "::error::internal/config declares ${declared} but wails.json says ${product}"
+            exit 1
+          fi
+          echo "installer version: ${declared}"
+
+          if [ -n "${LAUNCHER_MANIFEST_URL:-}" ] && [ "${LAUNCHER_MANIFEST_URL}" != "${PRODUCTION_MANIFEST_URL}" ]; then
+            echo "::error::LAUNCHER_MANIFEST_URL is not the production launcher manifest: ${LAUNCHER_MANIFEST_URL}"
+            exit 1
+          fi
+          if [ -z "${LAUNCHER_MANIFEST_URL:-}" ]; then
+            echo "::warning::LAUNCHER_MANIFEST_URL is not set; this run builds with the production address, and release.yml would refuse to publish without the variable (docs/RELEASE.md)"
+          fi
+          echo "manifest address: ${PRODUCTION_MANIFEST_URL}"
+
+      # The same CLI the release uses, taken from the version this module
+      # requires, so the preflight cannot pass with a toolchain the release
+      # would not use.
+      - name: Install Wails
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
+          test -n "$version"
+          echo "wails ${version}"
+          go install "github.com/wailsapp/wails/v2/cmd/wails@${version}"
+
+      # The released EXE carries the project's own PNG: the ICO is generated from
+      # it at every size Windows asks for, and the PNG itself is the Wails icon.
+      - name: Build the installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f frontend/dist/logo.png || { echo "::error::frontend/dist/logo.png is missing"; exit 1; }
+          go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
+          mkdir -p build
+          cp frontend/dist/logo.png build/appicon.png
+          ldflags="-s -w -X github.com/nebula-client/installer/internal/config.ManifestURL=${PRODUCTION_MANIFEST_URL}"
+          wails build -clean -platform windows/amd64 -ldflags "$ldflags"
+          exe="build/bin/NebulaInstaller.exe"
+          test -f "$exe" || { echo "::error::$exe was not produced"; exit 1; }
+          size=$(wc -c < "$exe")
+          echo "NebulaInstaller.exe is $size bytes"
+          if [ "$size" -lt 1000000 ]; then
+            echo "::error::NebulaInstaller.exe is only $size bytes; that is not the installer"
+            exit 1
+          fi
+          sha256sum "$exe" > "$exe.sha256"
+          cat "$exe.sha256"
+          go run ./cmd/nebula-brandicon -verify-pe "$exe" -ico build/windows/icon.ico
+
+      # Says what this run did not do, so a reader of it is never left thinking
+      # a release happened.
+      - name: What this preflight did not do
+        shell: bash
+        run: |
+          echo "no release was created, no tag was moved, no asset was uploaded,"
+          echo "and no signing key was read: release.yml is the only workflow that publishes."

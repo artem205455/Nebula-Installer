@@ -31,8 +31,10 @@ func TestProfileCache(t *testing.T) {
 		t.Fatal("the profile has no ETag")
 	}
 	profile := decodeBody[profileJSON](t, first)
+ audit/code-fixes
 	// The profile is the account that was seeded, under the name the harness
 	// minted for it: names are unique inside one type in the shared database.
+ main
 	if profile.UUID != user.NebulaUUID.String() || profile.Name != user.DisplayName {
 		t.Fatalf("unexpected profile: %+v", profile)
 	}
