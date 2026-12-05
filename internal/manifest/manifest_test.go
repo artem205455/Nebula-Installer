@@ -344,3 +344,37 @@ func TestSignatureRejectsEveryWrongPart(t *testing.T) {
 		t.Fatal("an invalid SHA-256 must be refused")
 	}
 }
+
+
+// TestPackageAcceptsAJarFormat is the client release as it is published now: the
+// mod jar itself, named by the signed format rather than by a file extension a
+// reader would have to guess at.
+func TestPackageAcceptsAJarFormat(t *testing.T) {
+	const digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	jar := Package{
+		URL:    "https://example.test/client/stable/nebula-client-1.0.0.jar",
+		Size:   4096,
+		SHA256: digest,
+		Format: "jar",
+	}
+	if err := jar.Validate(); err != nil {
+		t.Fatalf("a jar package must validate: %v", err)
+	}
+	if got := jar.ArchiveFormat(); got != "jar" {
+		t.Fatalf("ArchiveFormat = %q, want jar", got)
+	}
+	unknown := jar
+	unknown.Format = "rar"
+	if err := unknown.Validate(); err == nil {
+		t.Fatal("an unknown format must be refused")
+	}
+	// A manifest written before the field existed is still a zip package.
+	unset := jar
+	unset.Format = ""
+	if err := unset.Validate(); err != nil {
+		t.Fatalf("a package with no format must validate as the older zip: %v", err)
+	}
+	if got := unset.ArchiveFormat(); got != "zip" {
+		t.Fatalf("ArchiveFormat = %q, want zip", got)
+	}
+}

@@ -223,6 +223,7 @@ func newTestServer(t *testing.T, mutate func(*Config)) *testSetup {
 					"client-manifest.json": manifest("client", "1.0.0",
 						"https://nebula.test/client/stable/nebula-client-1.0.0.zip"),
 					"nebula-client-1.0.0.zip": []byte("client-package-bytes"),
+					"1.8.9.jar":              []byte("client-jar-bytes"),
 				},
 			},
 		},
@@ -376,6 +377,39 @@ func TestPackageStreamsWithLengthAndType(t *testing.T) {
 	}
 	if ct := resp.Header.Get("Content-Type"); ct != "application/zip" {
 		t.Fatalf("content type = %q", ct)
+	}
+}
+
+// The client publishes its mod under the game's own name, and the launcher's
+// direct install downloads exactly that asset: the route streams it with its
+// length, its type and the bytes GitHub holds. The launcher and the installer
+// never serve it — an application is not a jar.
+func TestServesTheClientJarAsset(t *testing.T) {
+	s := newTestServer(t, nil)
+	want := s.fake.releases["artem205455/Nebula-Client@client-stable"].assets[clientJarName]
+
+	resp, body := get(t, s.http.URL+"/client/stable/1.8.9.jar", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d (%s)", resp.StatusCode, body)
+	}
+	if !bytes.Equal(body, want) {
+		t.Fatal("the jar was modified")
+	}
+	if got := resp.Header.Get("Content-Length"); got != strconv.Itoa(len(want)) {
+		t.Fatalf("content length = %q, want %d", got, len(want))
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/java-archive" {
+		t.Fatalf("content type = %q, want application/java-archive", ct)
+	}
+	if cd := resp.Header.Get("Content-Disposition"); !strings.Contains(cd, clientJarName) {
+		t.Fatalf("content-disposition = %q", cd)
+	}
+
+	for _, path := range []string{"/launcher/stable/1.8.9.jar", "/installer/stable/1.8.9.jar"} {
+		refused, _ := get(t, s.http.URL+path, nil)
+		if refused.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s: status = %d, want 404", path, refused.StatusCode)
+		}
 	}
 }
 
@@ -1167,5 +1201,30 @@ func TestBothInstancesServeTheirOwnReleaseAndNothingElse(t *testing.T) {
 		if resp, _ := get(t, client.http.URL+path, nil); resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("client port answered %s with %d", path, resp.StatusCode)
 		}
+	}
+}
+
+
+// TestClientJarIsServedAndTheLauncherJarIsNot is the client release as it is
+// published now: the mod jar is streamed under the name its manifest names, and
+// the launcher — an application, not a mod — has no jar to serve.
+func TestClientJarIsServedAndTheLauncherJarIsNot(t *testing.T) {
+	s := newTestServer(t, nil)
+	const jar = "nebula-client-1.0.0.jar"
+	s.fake.releases["artem205455/Nebula-Client@client-stable"].assets[jar] = []byte("jar-bytes")
+
+	resp, body := get(t, s.http.URL+"/client/stable/"+jar, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d (%s)", resp.StatusCode, body)
+	}
+	if !bytes.Equal(body, []byte("jar-bytes")) {
+		t.Fatal("the jar was modified")
+	}
+
+	const launcherJar = "nebula-launcher-1.0.0.jar"
+	s.fake.releases["artem205455/Nebula-Launcher@launcher-stable"].assets[launcherJar] = []byte("nope")
+	resp, _ = get(t, s.http.URL+"/launcher/stable/"+launcherJar, nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404: a launcher release is not a jar", resp.StatusCode)
 	}
 }

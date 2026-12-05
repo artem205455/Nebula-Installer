@@ -274,8 +274,14 @@ func (d *DB) UserByMinecraftUUID(ctx context.Context, uuid id.UUID) (User, error
 // CreateUser inserts one user. A Minecraft UUID that is already linked is
 // ErrAlreadyLinked, never a second row: uq_users_minecraft decides that, not a
 // check this code makes.
+//
+// Every type the column holds is accepted here, including AccountNebula: 0004
+// widened the ENUM to it, and AccountTypeOf reads it as this service's own
+// identity. A value outside the three is refused before the statement, so a
+// typo is an error of the caller and not a row the service cannot read back.
 func (d *DB) CreateUser(ctx context.Context, user User) (User, error) {
-	if user.AccountType != AccountMicrosoft && user.AccountType != AccountGuest {
+	if user.AccountType != AccountMicrosoft && user.AccountType != AccountGuest &&
+		user.AccountType != AccountNebula {
 		return User{}, fmt.Errorf("store: %q is not an account type", user.AccountType)
 	}
 	result, err := d.db.ExecContext(ctx,

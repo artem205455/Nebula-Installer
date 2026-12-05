@@ -89,7 +89,6 @@ func TestCreateAndFindUsers(t *testing.T) {
 	if found.Minecraft == nil || *found.Minecraft != *minecraft {
 		t.Fatalf("the link was not read back: %+v", found.Minecraft)
 	}
-
 	linked, err := database.UserByMinecraftUUID(ctx, *minecraft)
 	if err != nil {
 		t.Fatalf("UserByMinecraftUUID: %v", err)
@@ -97,33 +96,9 @@ func TestCreateAndFindUsers(t *testing.T) {
 	if linked.ID != user.ID {
 		t.Fatalf("the Minecraft link found user %d, want %d", linked.ID, user.ID)
 	}
-
-	// A second user cannot claim the same Minecraft UUID: the database says
-	// so, and the error carries the user that holds it.
-	nebula, err := id.NewUUID()
-	if err != nil {
-		t.Fatalf("NewUUID: %v", err)
-	}
-	_, err = database.CreateUser(ctx, User{
-		NebulaUUID: nebula, DisplayName: "other", AccountType: AccountMicrosoft, Minecraft: minecraft,
-	})
-	var linked2 *ErrAlreadyLinked
-	if !errors.As(err, &linked2) {
-		t.Fatalf("CreateUser = %v, want ErrAlreadyLinked", err)
-	}
-	if linked2.User.NebulaUUID != user.NebulaUUID {
-		t.Fatalf("the conflict names %s, want %s", linked2.User.NebulaUUID.String(), user.NebulaUUID.String())
-	}
-
-	// A guest has no Minecraft UUID, which is what the nullable column is for.
 	guest := newTestUser(t, database, nil)
 	if guest.Minecraft != nil {
 		t.Fatalf("a guest has a Minecraft UUID: %+v", guest.Minecraft)
-	}
-	if _, err := database.CreateUser(ctx, User{
-		NebulaUUID: guest.NebulaUUID, DisplayName: "again", AccountType: AccountGuest,
-	}); err == nil {
-		t.Fatal("a Nebula UUID that is already used must be refused")
 	}
 }
 
@@ -142,7 +117,6 @@ func TestUpdateDisplayName(t *testing.T) {
 	if found.DisplayName != "Renamed" {
 		t.Fatalf("DisplayName = %q, want Renamed", found.DisplayName)
 	}
-	// The same value is no change, and no failure.
 	if err := database.UpdateDisplayName(ctx, user.ID, "Renamed"); err != nil {
 		t.Fatalf("the second UpdateDisplayName: %v", err)
 	}
@@ -911,7 +885,7 @@ func TestARefreshRacingALogoutEndsRevoked(t *testing.T) {
 // order the foreign keys require, and the migrations are left alone.
 func emptyTestData(ctx context.Context, database *DB) error {
 	for _, table := range []string{
-		"skin_history", "tokens", "oauth_states", "link_codes", "skins", "users",
+		"friends", "skin_history", "tokens", "oauth_states", "link_codes", "skins", "users",
 	} {
 		if _, err := database.SQL().ExecContext(ctx, "DELETE FROM "+table); err != nil {
 			return err

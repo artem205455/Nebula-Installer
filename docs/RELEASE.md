@@ -162,8 +162,14 @@ The server finds an asset by its name, and the names it serves are fixed:
 
 ```
 launcher: launcher-manifest.json   nebula-launcher-<version>.zip
-client:   client-manifest.json     nebula-client-<version>.zip
+client:   client-manifest.json     1.8.9.jar   nebula-client-<version>.zip
 ```
+
+`1.8.9.jar` is the Nebula Client's mod jar under the game's own name: the file
+the launcher installs as `.nebula/client/1.8.9.jar`, named by the signed client
+manifest's `package.url`. It is not a vanilla Minecraft jar, and it is the client's
+name alone — the launcher publishes a zip, and the installer two fixed files, so a
+jar requested for either of them is refused.
 
 `gh release create/upload` uses the file's base name, and `nebula-release` writes
 those names itself, so a CI release is correct by construction. Two things can
