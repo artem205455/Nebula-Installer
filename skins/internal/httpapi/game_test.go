@@ -29,7 +29,11 @@ func seedGameUser(t *testing.T, h *harness, nick string, accountType string) (st
 	minecraft := randomUUID(t)
 	var user store.User
 	var err error
-	if store.AccountTypeOf(accountType) == store.AccountNebula {
+	// The type is the row's own, not the type the lookup folds it into:
+	// `guest` is read as a Nebula account by a lookup, and it is still a
+	// different row, which is what the uniqueness of a name allows and what
+	// the ambiguous-name test needs.
+	if accountType == store.AccountNebula {
 		user, err = h.database.CreateNebulaAccount(context.Background(), randomUUID(t), nick)
 	} else {
 		user, err = h.database.CreateUser(context.Background(), store.User{
