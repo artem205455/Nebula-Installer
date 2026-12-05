@@ -196,16 +196,22 @@ func (s *Server) versionEntries(ctx context.Context, component Component) ([]ver
 			Format: shape.Format,
 		},
 		Files: shape.Files,
-		Contract: &contractState{
+	}
+	// The checksum manifest inside a client package is the release contract the
+	// launcher checks an installation against, so it is reported for the client.
+	// Another component's package is an application's tree, and its file list is
+	// published without a claim about a contract it does not have.
+	if shape.ContractManifest != "" || component.Name == s.cfg.Client.Name {
+		entry.Contract = &contractState{
 			Manifest: shape.ContractManifest,
 			Complete: shape.ContractComplete,
 			Warnings: shape.Warnings,
-		},
+		}
 	}
 	// The manifest states a size and a digest; the asset is what GitHub serves.
 	// A disagreement is reported rather than papered over: a package replaced
 	// after it was signed is a package no client can install.
-	if doc.Package.Size > 0 && doc.Package.Size != packageAsset.Size {
+	if entry.Contract != nil && doc.Package.Size > 0 && doc.Package.Size != packageAsset.Size {
 		entry.Contract.Complete = false
 		entry.Contract.Warnings = append(entry.Contract.Warnings, fmt.Sprintf(
 			"the manifest states %d bytes for %s, GitHub serves %d",
