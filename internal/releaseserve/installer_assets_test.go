@@ -77,3 +77,40 @@ func TestInstallerContentTypes(t *testing.T) {
 		}
 	}
 }
+
+
+// A client release carries three assets — the signed manifest, the ZIP and the
+// jar — and the server must stream each of them. The launcher's manifest is a
+// zip and a manifest, and its jar name is refused, so the two components never
+// serve each other's files.
+func TestClientReleaseCarriesThreeAssets(t *testing.T) {
+	client := Component{Name: "client", ManifestName: "client-manifest.json"}
+	launcher := Component{Name: "launcher", ManifestName: "launcher-manifest.json"}
+	tests := []struct {
+		component Component
+		name      string
+		kind      string
+		ok        bool
+	}{
+		{component: client, name: "client-manifest.json", kind: kindManifest, ok: true},
+		{component: client, name: "nebula-client-1.0.0.zip", kind: kindPackage, ok: true},
+		{component: client, name: clientJarName, kind: kindPackage, ok: true},
+		// The launcher publishes a zip and a manifest: an application is not a
+		// jar, so its own jar name and the client's are both refused.
+		{component: launcher, name: "launcher-manifest.json", kind: kindManifest, ok: true},
+		{component: launcher, name: "nebula-launcher-1.0.0.zip", kind: kindPackage, ok: true},
+		{component: launcher, name: "nebula-launcher-1.0.0.jar", ok: false},
+		{component: launcher, name: clientJarName, ok: false},
+		// The client does not publish a launcher package under its own prefix.
+		{component: client, name: "nebula-launcher-1.0.0.zip", ok: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.component.Name+"/"+tt.name, func(t *testing.T) {
+			kind, ok := allowedAsset(tt.component, tt.name)
+			if ok != tt.ok || kind != tt.kind {
+				t.Fatalf("allowedAsset(%s, %q) = (%q, %v), want (%q, %v)",
+					tt.component.Name, tt.name, kind, ok, tt.kind, tt.ok)
+			}
+		})
+	}
+}

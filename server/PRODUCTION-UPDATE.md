@@ -18,7 +18,9 @@ commands are the ones an operator runs on the server. No step claims to be done.
 | `GET /installer/stable/NebulaInstaller.exe` | 200, PE | the installer release is streamed from the private `installer-stable` release |
 | `GET /installer/stable/NebulaInstaller.exe.sha256` | `f0b0f441…3028  build/bin/NebulaInstaller.exe` | the checksum asset is published beside it |
 | `GET /launcher/stable/launcher-manifest.json` | 200, signed, package `https://installer.nebula.xyz.ci:39079/launcher/stable/nebula-launcher-1.0.0.zip` | the launcher release is published with the gateway port |
-| `GET /client/stable/client-manifest.json` | 200, signed, package `https://installer.nebula.xyz.ci/client/stable/nebula-client-1.0.0.zip` | the client release is published **without** the port |
+| `GET /client/stable/client-manifest.json` | 200, signed, `format: jar`, package `https://installer.nebula.xyz.ci:39079/client/stable/1.8.9.jar`, `size` `180489`, `sha256` `b7b72fae…b4e0` | the client release publishes the jar itself, and its package URL names the gateway port |
+| `GET /client/stable/1.8.9.jar` | 404, Go's own body | the old build has no `1.8.9.jar` in its allowlist, so the launcher's direct install cannot download the file the manifest names |
+| `GET /client/stable/nebula-client-1.0.0.zip` | 200, `application/zip` | the ZIP of the release is served, as the old build already did |
 | `GET https://installer.nebula.xyz.ci/client/stable/nebula-client-1.0.0.zip` (443) | `application/zip`, 200 | the package is reachable over TLS on the standard port |
 | `GET https://installer.nebula.xyz.ci:39079/api` | 404 | the old build has no `/api` route |
 | `GET https://installer.nebula.xyz.ci:39079/api/skins` | 404 | the old build has no Skins proxy at all |
@@ -57,12 +59,13 @@ The two signed manifests disagree about the public base:
 refuses a manifest whose package URL is not under `PUBLIC_BASE_URL`
 (`manifest_url`). With `PUBLIC_BASE_URL=https://installer.nebula.xyz.ci:39079`
 the client manifest would be refused; with the base set to
-`https://installer.nebula.xyz.ci` the launcher manifest would be. **Re-sign the
-client release with the gateway port first**: `Nebula-Client`'s `release.yml`
-sets `PUBLIC_BASE_URL=https://installer.nebula.xyz.ci:39079` in this repository,
-and the release has to be run again (tag `client-v1.0.1`, or `workflow_dispatch`
-with `1.0.1`) so `client-manifest.json` and the package URL it signs agree with
-the launcher's.
+`https://installer.nebula.xyz.ci` the launcher manifest would be.
+
+**Resolved for the client on 2026-12-04**: the `1.0.0` client release names
+`https://installer.nebula.xyz.ci:39079/client/stable/1.8.9.jar`, so this source
+accepts it with `PUBLIC_BASE_URL=https://installer.nebula.xyz.ci:39079`
+(`Nebula-Client`'s `release.yml` sets that base). The launcher's manifest is not
+published at all today, and it has to be signed with the same base the day it is.
 
 ## 3. Backups, before anything else
 
@@ -189,6 +192,12 @@ curl -sS -o /dev/null -w '%{http_code}\n' -X PATCH \
 curl -fsS https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json
 curl -fsS https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json
 # both 200, both signed, and both package URLs now under :39079
+
+curl -fsS -o /dev/null -w '%{http_code} %{size_download}\n' \
+  https://installer.nebula.xyz.ci:39079/client/stable/1.8.9.jar
+# 200 180489 — the jar the client manifest names is streamed at its own size;
+# a 404 here is the old build's allowlist, and the launcher's direct install
+# cannot work until this answers
 
 curl -fsS https://installer.nebula.xyz.ci:39079/installer/stable/NebulaInstaller.exe.sha256
 # the same checksum as before the update
