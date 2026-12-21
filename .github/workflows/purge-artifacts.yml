@@ -1,0 +1,40 @@
+name: Purge Actions artifacts
+
+# One-off tool: delete every stored Actions artifact of this repository, so old
+# runs do not hold the account's artifact storage. Nothing is published and
+# nothing is kept: the job lists the artifacts and deletes each of them.
+
+on:
+  push:
+    paths:
+      - .github/workflows/purge-artifacts.yml
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+concurrency:
+  group: purge-artifacts
+  cancel-in-progress: false
+
+jobs:
+  purge:
+    name: purge
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete every stored artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          total=0
+          while IFS= read -r id; do
+            test -n "$id" || continue
+            gh api -X DELETE "repos/${REPO}/actions/artifacts/${id}" >/dev/null
+            total=$((total + 1))
+          done < <(gh api "repos/${REPO}/actions/artifacts?per_page=100" --paginate --jq '.artifacts[].id')
+          echo "deleted ${total} artifact(s)"
+          left="$(gh api "repos/${REPO}/actions/artifacts?per_page=1" --jq '.total_count')"
+          echo "artifacts left: ${left}"
