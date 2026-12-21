@@ -1,5 +1,10 @@
 name: CI
 
+# The Go proxy's HTTP/2 stream occasionally resets on a hosted runner; HTTP/1.1
+# keeps the module download and checksum lookup reliable.
+env:
+  GODEBUG: http2client=0
+
 # Two required checks, both real, on GitHub-hosted ubuntu-latest runners:
 #   test   — go vet, the unit and integration tests, and a release-tool
 #            self-test that signs a launcher fixture and a client fixture with a
@@ -35,9 +40,18 @@ jobs:
         with:
           go-version: "1.26.x"
           cache: true
+          cache-dependency-path: go.mod
 
       - name: Resolve modules
-        run: go mod tidy
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if go mod tidy; then exit 0; fi
+            echo "go mod tidy failed (attempt ${attempt}); retrying"
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       # The root package is a Wails GUI app and needs GTK/WebKit headers to
       # link on Linux, so the Linux job checks the platform independent code and
@@ -192,9 +206,18 @@ jobs:
         with:
           go-version: "1.26.x"
           cache: true
+          cache-dependency-path: go.mod
 
       - name: Resolve modules
-        run: go mod tidy
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if go mod tidy; then exit 0; fi
+            echo "go mod tidy failed (attempt ${attempt}); retrying"
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       - name: gofmt
         run: |
@@ -279,6 +302,7 @@ jobs:
         with:
           go-version: "1.26.x"
           cache: true
+          cache-dependency-path: go.mod
 
       # Wails cross-compiles the Windows executable on Linux and needs mingw-w64
       # for the C parts of the Windows build; the hosted image has no mingw by
@@ -298,7 +322,14 @@ jobs:
 
       - name: Resolve modules
         shell: bash
-        run: go mod tidy
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if go mod tidy; then exit 0; fi
+            echo "go mod tidy failed (attempt ${attempt}); retrying"
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       # The Windows-only packages are compiled and exercised here: this is the
       # only runner where the registry entry, the .lnk files, the disk probe and

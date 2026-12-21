@@ -1,5 +1,9 @@
 name: Release preflight
 
+# Go proxy streams occasionally reset on hosted runners; HTTP/1.1 is reliable.
+env:
+  GODEBUG: http2client=0
+
 # Everything `release.yml` does, except publishing it.
 #
 # `release.yml` checks the installer version against wails.json and against the
@@ -50,9 +54,18 @@ jobs:
         with:
           go-version: "1.26.x"
           cache: true
+          cache-dependency-path: go.mod
 
       - name: Resolve modules
-        run: go mod tidy
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if go mod tidy; then exit 0; fi
+            echo "go mod tidy failed (attempt ${attempt}); retrying"
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       - name: Vet
         run: go vet ./internal/... ./cmd/...
