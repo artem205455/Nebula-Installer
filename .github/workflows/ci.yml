@@ -33,7 +33,7 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.25.x"
+          go-version: "1.26.x"
           cache: true
 
       - name: Resolve modules
@@ -171,12 +171,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq mysql-server
           sudo service mysql start
-          # The root account uses auth_socket on Ubuntu; sudo mysql is root.
-          for _ in $(seq 1 30); do
-            if sudo mysqladmin ping --silent 2>/dev/null; then break; fi
-            sleep 1
-          done
-          sudo mysql <<'SQL'
+          # On the hosted Ubuntu image MySQL's root may answer only with its
+          # image password, an empty password, or auth_socket: try each in turn.
+          MYSQL="sudo mysql"
+          if sudo mysql -uroot -proot -e 'SELECT 1' >/dev/null 2>&1; then
+            MYSQL="sudo mysql -uroot -proot"
+          elif sudo mysql -uroot -e 'SELECT 1' >/dev/null 2>&1; then
+            MYSQL="sudo mysql -uroot"
+          fi
+          $MYSQL <<'SQL'
           CREATE DATABASE IF NOT EXISTS nebula_skins_test;
           CREATE USER IF NOT EXISTS 'nebula'@'127.0.0.1' IDENTIFIED BY 'nebula';
           GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'127.0.0.1';
@@ -187,7 +190,7 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.25.x"
+          go-version: "1.26.x"
           cache: true
 
       - name: Resolve modules
@@ -274,7 +277,7 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.25.x"
+          go-version: "1.26.x"
           cache: true
 
       # Wails cross-compiles the Windows executable on Linux and needs mingw-w64
