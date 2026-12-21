@@ -32,7 +32,7 @@ concurrency:
 jobs:
   gitleaks:
     name: gitleaks
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     # The action lists the pull request's own commits to scan them, which is a
     # read of `pull-requests`; it writes nothing. Without it the scan fails
     # with 403 rather than answering, which is what the first run taught.
@@ -62,7 +62,7 @@ jobs:
 
   govulncheck:
     name: govulncheck
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
