@@ -61,7 +61,8 @@ func TestMigrateCreatesTheContractSchema(t *testing.T) {
 
 	tables := tablesOf(t, database)
 	for _, want := range []string{
-		"users", "skins", "skin_history", "link_codes", "tokens", "oauth_states", "schema_migrations",
+		"users", "skins", "skin_history", "link_codes", "tokens", "oauth_states",
+		"capes", "schema_migrations",
 	} {
 		if !tables[want] {
 			t.Fatalf("the migrations did not create %q (the server has %v)", want, keys(tables))
@@ -72,11 +73,18 @@ func TestMigrateCreatesTheContractSchema(t *testing.T) {
 	requireColumns(t, database, "users", "nebula_uuid")
 	requireColumns(t, database, "users", "display_name")
 	requireColumns(t, database, "users", "account_type")
+	requireColumns(t, database, "users", "account_type")
 	requireColumns(t, database, "users", "minecraft_uuid")
 	requireColumns(t, database, "users", "current_skin_id")
+	requireColumns(t, database, "users", "cape_id")
 	requireColumns(t, database, "skins", "owner_id")
 	requireColumns(t, database, "skins", "sha256")
 	requireColumns(t, database, "skins", "model")
+	requireColumns(t, database, "capes", "slug")
+	requireColumns(t, database, "capes", "name")
+	requireColumns(t, database, "capes", "kind")
+	requireColumns(t, database, "capes", "sha256")
+	requireColumns(t, database, "capes", "available")
 	requireColumns(t, database, "tokens", "user_id")
 	requireColumns(t, database, "tokens", "token_hash")
 	requireColumns(t, database, "tokens", "expires_at")
@@ -84,13 +92,21 @@ func TestMigrateCreatesTheContractSchema(t *testing.T) {
 	requireColumns(t, database, "link_codes", "state_hash")
 	requireColumns(t, database, "link_codes", "minecraft_uuid")
 	requireColumns(t, database, "oauth_states", "state_hash")
+	requireColumns(t, database, "users", "official_skin")
+	requireColumns(t, database, "users", "official_cape")
 
 	var applied int
 	if err := database.SQL().QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatalf("read schema_migrations: %v", err)
 	}
-	if applied != 1 {
-		t.Fatalf("schema_migrations holds %d rows, want 1", applied)
+	// Every embedded migration is recorded once, and the second start
+	// above applied nothing: 0001 creates the schema, 0002 adds the digest
+	// of a linking code, 0003 adds the cape catalog, 0004 widens the
+	// account type, 0005 added the licence and its devices, 0006 adds the
+	// named accounts and their official cosmetics, and 0007 removes the
+	// licence and its devices again.
+	if applied != 7 {
+		t.Fatalf("schema_migrations holds %d rows, want 7", applied)
 	}
 }
 

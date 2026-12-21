@@ -5,7 +5,7 @@
 -- contract's database and user without a manual step. The tables are created
 -- by the service's migrations (skins/internal/store/migrations), not here.
 --
--- The password below is local only: it is the one in skins/.env.example.
+-- The password below is local only: it is the one in skins/skins.env.example.
 
 CREATE DATABASE IF NOT EXISTS nebula_skins
   CHARACTER SET utf8mb4

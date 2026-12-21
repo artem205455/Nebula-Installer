@@ -39,15 +39,25 @@ type migration struct {
 
 // Migrate applies every migration that is not recorded yet, in version order,
 // under an advisory lock so two starts cannot run one at the same time.
+//
+// The lock is taken and released on one connection: GET_LOCK is a property of
+// the MySQL session, so a release on another pooled connection would leave the
+// lock held. The statements run on that same connection for the same reason.
 func Migrate(ctx context.Context, d *DB) error {
 	if d == nil || d.db == nil {
 		return errors.New("store: no database")
 	}
-	if _, err := d.db.ExecContext(ctx, schemaMigrationsSQL); err != nil {
+	conn, err := d.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("store: take a connection for the migrations: %w", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, schemaMigrationsSQL); err != nil {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 
-	release, err := lock(ctx, d)
+	release, err := lock(ctx, conn)
 	if err != nil {
 		return err
 	}
@@ -57,7 +67,7 @@ func Migrate(ctx context.Context, d *DB) error {
 	if err != nil {
 		return err
 	}
-	applied, err := appliedVersions(ctx, d)
+	applied, err := appliedVersions(ctx, conn)
 	if err != nil {
 		return err
 	}
@@ -67,11 +77,11 @@ func Migrate(ctx context.Context, d *DB) error {
 			continue
 		}
 		for _, statement := range m.statements {
-			if _, err := d.db.ExecContext(ctx, statement); err != nil {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
 				return fmt.Errorf("migration %s: %w", m.name, err)
 			}
 		}
-		if _, err := d.db.ExecContext(ctx,
+		if _, err := conn.ExecContext(ctx,
 			"INSERT INTO schema_migrations (version, name) VALUES (?, ?)", m.version, m.name); err != nil {
 			return fmt.Errorf("record migration %s: %w", m.name, err)
 		}
@@ -147,9 +157,10 @@ func splitStatements(text string) []string {
 	return statements
 }
 
-// appliedVersions reads what the database already has.
-func appliedVersions(ctx context.Context, d *DB) (map[int]bool, error) {
-	rows, err := d.db.QueryContext(ctx, "SELECT version FROM schema_migrations")
+// appliedVersions reads what the database already has, through the connection
+// that holds the lock.
+func appliedVersions(ctx context.Context, conn *sql.Conn) (map[int]bool, error) {
+	rows, err := conn.QueryContext(ctx, "SELECT version FROM schema_migrations")
 	if err != nil {
 		return nil, fmt.Errorf("read schema_migrations: %w", err)
 	}
@@ -166,10 +177,11 @@ func appliedVersions(ctx context.Context, d *DB) (map[int]bool, error) {
 	return applied, rows.Err()
 }
 
-// lock takes the advisory lock one migration run holds.
-func lock(ctx context.Context, d *DB) (func(), error) {
+// lock takes the advisory lock one migration run holds, on the connection it
+// is taken on and released on.
+func lock(ctx context.Context, conn *sql.Conn) (func(), error) {
 	var acquired sql.NullInt64
-	if err := d.db.QueryRowContext(ctx, "SELECT GET_LOCK(?, 30)", lockName).Scan(&acquired); err != nil {
+	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 30)", lockName).Scan(&acquired); err != nil {
 		return nil, fmt.Errorf("take the migration lock: %w", err)
 	}
 	if !acquired.Valid || acquired.Int64 != 1 {
@@ -180,6 +192,6 @@ func lock(ctx context.Context, d *DB) (func(), error) {
 		defer cancel()
 		// A failed release is not fatal: the lock goes away with the
 		// connection, and the next run takes it again.
-		_, _ = d.db.ExecContext(releaseCtx, "SELECT RELEASE_LOCK(?)", lockName)
+		_, _ = conn.ExecContext(releaseCtx, "SELECT RELEASE_LOCK(?)", lockName)
 	}, nil
 }

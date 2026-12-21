@@ -44,6 +44,7 @@
           </p>
           <div class="grow"></div>
           <footer class="actions">
+            <button id="to-verify" class="btn ghost" type="button" data-i18n="verify">Проверка</button>
             <button id="to-manage" class="btn ghost" type="button" data-i18n="manage">Установка</button>
             <button id="to-settings" class="btn primary" type="button" data-i18n="next">Далее</button>
           </footer>
@@ -119,6 +120,7 @@
             <button id="btn-diagnostics" class="btn ghost compact" type="button" data-i18n="diagnostics">Диагностика</button>
             <button id="btn-repair" class="btn ghost compact" type="button" data-i18n="repair">Восстановить</button>
             <button id="btn-update" class="btn ghost compact" type="button" data-i18n="updateInstaller">Обновить установщик</button>
+            <button id="btn-verify" class="btn ghost compact" type="button" data-i18n="verify">Проверка</button>
           </div>
           <p class="hint" id="update-status"></p>
           <button id="update-apply" class="btn primary compact" type="button" data-i18n="updateApply" hidden>Скачать и запустить</button>
@@ -152,6 +154,29 @@
             <button id="diag-logs" class="btn ghost" type="button" data-i18n="logs">Логи</button>
           </footer>
         </section>
+        <!-- Verification. The checks are the repository's own script: the step
+             list is its -Plan output and every run is the script itself, so
+             the window and a terminal never run different checks. A step that
+             did not run stays unverified and is never shown as passed. -->
+        <section class="screen verify" data-screen="verify" hidden>
+          <h2 class="screen-title" data-i18n="verifyTitle">Проверка сборки</h2>
+          <p class="hint" id="verify-summary"></p>
+          <p class="verify-command" id="verify-command"></p>
+          <div class="manage-actions">
+            <button id="verify-all" class="btn primary compact" type="button" data-i18n="verifyAll">Проверить всё</button>
+            <button id="verify-stop" class="btn ghost compact" type="button" data-i18n="verifyStop" hidden>Остановить</button>
+            <button id="verify-folder" class="btn ghost compact" type="button" data-i18n="verifyFolder">Папка…</button>
+            <button id="verify-script" class="btn ghost compact" type="button" data-i18n="verifyScript">Скрипт</button>
+            <button id="verify-logs" class="btn ghost compact" type="button" data-i18n="logs">Логи</button>
+          </div>
+          <p class="hint" id="verify-status"></p>
+          <div class="list verify-list" id="verify-list"></div>
+          <pre class="verify-output" id="verify-output" tabindex="0"></pre>
+          <footer class="actions">
+            <button id="verify-back" class="btn ghost" type="button" data-i18n="back">Назад</button>
+          </footer>
+        </section>
+
       </main>
     </div>
 

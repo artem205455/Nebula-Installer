@@ -23,6 +23,7 @@ import (
 	"github.com/nebula-client/installer/skins/internal/health"
 	"github.com/nebula-client/installer/skins/internal/httpapi"
 	"github.com/nebula-client/installer/skins/internal/logx"
+	"github.com/nebula-client/installer/skins/internal/siteauth"
 	"github.com/nebula-client/installer/skins/internal/storage"
 	"github.com/nebula-client/installer/skins/internal/store"
 )
@@ -62,6 +63,16 @@ func main() {
 	logger.Info("nebula-skins starting", "version", cfg.Version, "listen", cfg.Listen,
 		"publicBaseURL", cfg.PublicBaseURL, "storageDir", cfg.StorageDir, "dsn", cfg.RedactedDSN())
 
+	// The site's own backend proves its session and signs one assertion for
+	// it (internal/siteauth, docs/CONTRACT-SKINS.md §2.2). A deployment
+	// without the shared secret refuses every confirmation with
+	// site_auth_unavailable instead of believing a session it cannot verify.
+	verifier := siteauth.NewVerifier(cfg.SiteSecret, nil)
+	if !verifier.Configured() {
+		logger.Warn("SKINS_SITE_SECRET is not set: POST /v1/link/confirm answers site_auth_unavailable")
+	}
+	var site siteauth.Provider = verifier
+
 	skins, err := storage.Prepare(cfg.StorageDir)
 	if err != nil {
 		logger.Error("cannot use the skin directory", "error", err)
@@ -86,6 +97,25 @@ func main() {
 	}
 	cancelStart()
 
+	// The attempts that expired and the OAuth states that were never used are
+	// pruned on a timer, so the tables of §3 do not grow without a bound.
+	pruneCtx, stopPrune := context.WithCancel(context.Background())
+	defer stopPrune()
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pruneCtx.Done():
+				return
+			case <-ticker.C:
+				if err := database.Prune(pruneCtx); err != nil {
+					logger.Warn("cannot prune the expired rows", "error", err)
+				}
+			}
+		}
+	}()
+
 	checks := health.Checker{
 		Version: cfg.Version,
 		PingDB:  func(ctx context.Context) error { return database.Ping(ctx) },
@@ -94,8 +124,18 @@ func main() {
 		},
 	}
 	server := &http.Server{
-		Addr:              cfg.Listen,
-		Handler:           httpapi.New(checks, logger),
+		Addr: cfg.Listen,
+		Handler: httpapi.New(httpapi.Config{
+			Checks:         checks,
+			Store:          database,
+			Files:          skins,
+			Site:           site,
+			Logger:         logger,
+			PublicBaseURL:  cfg.PublicBaseURL,
+			SiteURL:        cfg.SiteURL,
+			TrustedProxies: cfg.TrustedProxies,
+			Owners:         cfg.Owners,
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

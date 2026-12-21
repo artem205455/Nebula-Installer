@@ -1,6 +1,7 @@
 package keys_test
 
 import (
+	"crypto/ed25519"
 	"errors"
 	"testing"
 
@@ -66,5 +67,34 @@ func TestResolveRejectsMalformedKey(t *testing.T) {
 	})
 	if _, err := keys.Resolve("broken"); err == nil {
 		t.Fatal("a malformed key must not resolve")
+	}
+}
+
+// The embedded keyring carries one usable public key: 32 bytes after the base64
+// the client's release tool writes, resolved by the default id and by no other
+// component's id, so a launcher manifest can never be verified by the client's key.
+func TestKeyringCarriesTheReleaseKey(t *testing.T) {
+	pub, err := keys.Resolve(keys.DefaultKeyID)
+	if err != nil {
+		t.Fatalf("Resolve(%q): %v", keys.DefaultKeyID, err)
+	}
+	if len(pub) != ed25519.PublicKeySize {
+		t.Fatalf("the embedded key is %d bytes, want %d", len(pub), ed25519.PublicKeySize)
+	}
+	zero := true
+	for _, b := range pub {
+		if b != 0 {
+			zero = false
+			break
+		}
+	}
+	if zero {
+		t.Fatal("the embedded key is all zeros")
+	}
+	if _, err := keys.Resolve(""); err != nil {
+		t.Fatalf("an empty key id must resolve to the default: %v", err)
+	}
+	if _, err := keys.Resolve("client-release-1"); err == nil {
+		t.Fatal("the client's key id must not resolve to the launcher's key")
 	}
 }

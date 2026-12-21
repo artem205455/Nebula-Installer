@@ -59,6 +59,26 @@
       updateAvailable: "Доступен установщик {v}, сейчас {cur}.",
       updateStarted: "Новый установщик запущен: {p}",
       downloading: "Загружаем…",
+      verify: "Проверка",
+      verifyTitle: "Проверка сборки",
+      verifyAll: "Проверить всё",
+      verifyStop: "Остановить",
+      verifyFolder: "Папка…",
+      verifyScript: "Скрипт",
+      verifyChecking: "Запуск…",
+      verifyNotRun: "не запускалось",
+      verifyRunningChip: "идёт",
+      verifyPassed: "пройдено",
+      verifyFailed: "не пройдено",
+      verifySkipped: "пропущено",
+      verifyStoppedChip: "остановлено",
+      verifyUnfinished: "не завершено",
+      verifyWillSkip: "будет пропущено: {r}",
+      verifyRunStep: "Запустить шаг",
+      verifyMissing: "Проверочный скрипт не найден.",
+      verifyDone: "Пройдено {p}, не пройдено {f}, пропущено {s}.",
+      verifyStopped: "Проверка остановлена: шаг, который шёл, не завершён.",
+      verifyNotStarted: "Проверка не запустилась: {e}",
       welcomeLead:
         "Установит Nebula Launcher: Java 8, Minecraft 1.8.9 и клиент лаунчер подготовит сам.",
       installed: "Уже установлено: {v}. Установка обновит файлы.",
@@ -122,6 +142,26 @@
       updateAvailable: "Installer {v} is published, this is {cur}.",
       updateStarted: "The new installer was started: {p}",
       downloading: "Downloading…",
+      verify: "Verification",
+      verifyTitle: "Verify the build",
+      verifyAll: "Verify everything",
+      verifyStop: "Stop",
+      verifyFolder: "Folder…",
+      verifyScript: "Script",
+      verifyChecking: "Starting…",
+      verifyNotRun: "not run",
+      verifyRunningChip: "running",
+      verifyPassed: "passed",
+      verifyFailed: "failed",
+      verifySkipped: "skipped",
+      verifyStoppedChip: "stopped",
+      verifyUnfinished: "unfinished",
+      verifyWillSkip: "will be skipped: {r}",
+      verifyRunStep: "Run this step",
+      verifyMissing: "The verification script was not found.",
+      verifyDone: "Passed {p}, failed {f}, skipped {s}.",
+      verifyStopped: "Verification stopped: the step that was running did not finish.",
+      verifyNotStarted: "The verification did not start: {e}",
       welcomeLead:
         "Installs Nebula Launcher. The launcher provides Java 8, Minecraft 1.8.9 and the client itself.",
       installed: "Version {v} is already installed. Installing again updates the files.",
@@ -253,6 +293,19 @@
     diagList: $("#diag-list"),
     diagBack: $("#diag-back"),
     diagLogs: $("#diag-logs"),
+    toVerify: $("#to-verify"),
+    btnVerify: $("#btn-verify"),
+    verifySummary: $("#verify-summary"),
+    verifyCommand: $("#verify-command"),
+    verifyStatus: $("#verify-status"),
+    verifyList: $("#verify-list"),
+    verifyOutput: $("#verify-output"),
+    verifyAll: $("#verify-all"),
+    verifyStop: $("#verify-stop"),
+    verifyFolder: $("#verify-folder"),
+    verifyScript: $("#verify-script"),
+    verifyLogs: $("#verify-logs"),
+    verifyBack: $("#verify-back"),
   };
 
   /* ---------- rendering ---------- */
@@ -653,6 +706,276 @@
     }
   }
 
+  /* ---------- verification ---------- */
+
+  // The checks are the repository's own script. The window never decides what a
+  // step did: the chips are written by verify:step and verify:done, which the
+  // backend reads from the script's PASS, FAIL and SKIP markers. A step that
+  // did not run stays unverified and is never drawn as passed.
+  const verifyState = {
+    setup: null,
+    plan: null,
+    running: false,
+    from: "welcome",
+    lines: 0,
+  };
+
+  // The output pane keeps the last lines only: a test run can print thousands,
+  // and the window needs to show where a failure happened, not all of it.
+  const VERIFY_MAX_LINES = 400;
+
+  function renderVerifySetup() {
+    const setup = verifyState.setup;
+    if (!setup) return;
+    if (!setup.found) {
+      el.verifySummary.textContent = T.verifyMissing;
+      el.verifySummary.title = setup.reason || "";
+      el.verifySummary.classList.add("warn");
+      el.verifyCommand.textContent = setup.reason || "";
+      el.verifyCommand.title = setup.reason || "";
+      return;
+    }
+    el.verifySummary.textContent = setup.root;
+    el.verifySummary.title = setup.script;
+    el.verifySummary.classList.remove("warn");
+    el.verifyCommand.textContent = setup.command;
+    el.verifyCommand.title = setup.command;
+  }
+
+  function setVerifyStatus(text, warn) {
+    if (!el.verifyStatus) return;
+    el.verifyStatus.textContent = text || "";
+    el.verifyStatus.classList.toggle("warn", !!warn);
+  }
+
+  function setVerifyButtons() {
+    const found = !!(verifyState.setup && verifyState.setup.found);
+    if (el.verifyAll) el.verifyAll.disabled = !found || verifyState.running;
+    if (el.verifyStop) {
+      el.verifyStop.hidden = !verifyState.running;
+      el.verifyStop.disabled = !verifyState.running;
+    }
+    if (el.verifyFolder) el.verifyFolder.disabled = verifyState.running;
+    if (el.verifyScript) el.verifyScript.disabled = !found;
+    document.querySelectorAll("#verify-list .run-step").forEach((button) => {
+      const row = button.closest(".verify-item");
+      button.disabled = verifyState.running || !row || row.dataset.available !== "1";
+    });
+  }
+
+  function stepRow(id) {
+    if (!el.verifyList) return null;
+    for (const row of el.verifyList.children) {
+      if (row.dataset.step === id) return row;
+    }
+    return null;
+  }
+
+  // chipFor is the whole vocabulary of a chip: a status that is none of the
+  // script's own stays "not run", never a pass.
+  function chipFor(status) {
+    switch (status) {
+      case "running":
+        return { text: T.verifyRunningChip, className: "running" };
+      case "passed":
+        return { text: T.verifyPassed, className: "passed" };
+      case "failed":
+        return { text: T.verifyFailed, className: "failed" };
+      case "stopped":
+        return { text: T.verifyStoppedChip, className: "failed" };
+      case "unfinished":
+        return { text: T.verifyUnfinished, className: "failed" };
+      case "skipped":
+        return { text: T.verifySkipped, className: "" };
+      default:
+        return { text: T.verifyNotRun, className: "" };
+    }
+  }
+
+  function markStep(step) {
+    if (!step || !step.id) return;
+    const row = stepRow(step.id);
+    if (!row) return;
+    const chip = row.querySelector(".step-chip");
+    if (!chip) return;
+    const look = chipFor(step.status);
+    chip.textContent = look.text;
+    chip.className = "step-chip" + (look.className ? " " + look.className : "");
+  }
+
+  function appendVerifyLine(text) {
+    if (!el.verifyOutput) return;
+    const node = el.verifyOutput;
+    node.textContent = node.textContent ? node.textContent + "\n" + text : text;
+    verifyState.lines += 1;
+    if (verifyState.lines > VERIFY_MAX_LINES) {
+      const lines = node.textContent.split("\n");
+      node.textContent = lines.slice(lines.length - VERIFY_MAX_LINES).join("\n");
+      verifyState.lines = VERIFY_MAX_LINES;
+    }
+    node.scrollTop = node.scrollHeight;
+  }
+
+  function renderPlan(plan) {
+    el.verifyList.textContent = "";
+    verifyState.plan = plan || null;
+    const steps = plan && plan.steps ? plan.steps : [];
+    steps.forEach((step) => {
+      const item = document.createElement("div");
+      item.className = "verify-item";
+      item.dataset.step = step.id;
+      item.dataset.available = step.available ? "1" : "0";
+
+      const text = document.createElement("div");
+      text.className = "step-text";
+      const name = document.createElement("p");
+      name.className = "step-name";
+      name.textContent = step.name;
+      const command = document.createElement("p");
+      command.className = "step-command";
+      command.textContent = step.available
+        ? "$ " + step.command
+        : fmt(T.verifyWillSkip, { r: step.skipReason });
+      text.append(name, command);
+
+      const chip = document.createElement("span");
+      chip.className = "step-chip";
+      chip.textContent = step.available ? T.verifyNotRun : T.verifySkipped;
+
+      const run = document.createElement("button");
+      run.type = "button";
+      run.className = "run-step";
+      run.textContent = "\u25b6";
+      run.title = T.verifyRunStep;
+      run.addEventListener("click", () => startVerify(step.id));
+
+      item.append(text, chip, run);
+      el.verifyList.append(item);
+    });
+    setVerifyButtons();
+  }
+
+  async function loadPlan() {
+    if (!verifyState.setup || !verifyState.setup.found) return;
+    try {
+      renderPlan(await call("VerifyPlan"));
+    } catch (err) {
+      setVerifyStatus(String(err), true);
+    }
+  }
+
+  async function openVerify() {
+    verifyState.from = state.screen === "manage" ? "manage" : "welcome";
+    verifyState.plan = null;
+    verifyState.lines = 0;
+    if (el.verifyOutput) el.verifyOutput.textContent = "";
+    if (el.verifyList) el.verifyList.textContent = "";
+    setVerifyStatus("", false);
+    show("verify");
+
+    try {
+      verifyState.setup = await call("VerifySetup");
+      verifyState.running = await call("VerifyRunning").catch(() => false);
+    } catch (err) {
+      verifyState.setup = { found: false, reason: String(err) };
+      verifyState.running = false;
+    }
+    renderVerifySetup();
+    setVerifyButtons();
+
+    await loadPlan();
+    setVerifyButtons();
+  }
+
+  async function startVerify(id) {
+    if (verifyState.running) return;
+    if (!verifyState.setup || !verifyState.setup.found) return;
+    verifyState.running = true;
+    verifyState.lines = 0;
+    if (el.verifyOutput) el.verifyOutput.textContent = "";
+    setVerifyStatus(T.verifyChecking, false);
+    setVerifyButtons();
+    try {
+      // VerifyRun returns once PowerShell has started; the lines and the
+      // outcomes arrive as events, and verify:done clears the busy state.
+      await call("VerifyRun", id || "");
+    } catch (err) {
+      verifyState.running = false;
+      setVerifyButtons();
+      setVerifyStatus(fmt(T.verifyNotStarted, { e: String(err) }), true);
+    }
+  }
+
+  async function stopVerify() {
+    if (el.verifyStop) el.verifyStop.disabled = true;
+    try {
+      await call("VerifyStop");
+    } catch (err) {
+      // The run reports its own ending; nothing useful to do here.
+      if (el.verifyStop) el.verifyStop.disabled = false;
+    }
+  }
+
+  async function pickVerifyFolder() {
+    try {
+      const setup = await call("VerifyPickRoot");
+      if (setup) verifyState.setup = setup;
+      renderVerifySetup();
+      setVerifyButtons();
+      if (verifyState.setup && verifyState.setup.found) {
+        await loadPlan();
+      } else if (el.verifyList) {
+        el.verifyList.textContent = "";
+      }
+      setVerifyButtons();
+    } catch (err) {
+      setVerifyStatus(String(err), true);
+    }
+  }
+
+  function closeVerify() {
+    show(verifyState.from);
+    if (verifyState.from === "manage") refreshManage();
+  }
+
+  function subscribeVerify() {
+    if (!eventsApi || !eventsApi.EventsOn) return;
+
+    eventsApi.EventsOn("verify:line", (payload) => {
+      appendVerifyLine((payload && payload.text) || "");
+    });
+
+    eventsApi.EventsOn("verify:step", (step) => {
+      if (step && step.status === "running") verifyState.running = true;
+      markStep(step);
+    });
+
+    eventsApi.EventsOn("verify:done", (res) => {
+      verifyState.running = false;
+      if (res && res.steps) res.steps.forEach(markStep);
+      setVerifyButtons();
+      if (!res) return;
+      if (res.stopped) {
+        setVerifyStatus(T.verifyStopped, true);
+        return;
+      }
+      if (res.error) {
+        setVerifyStatus(res.error, true);
+        return;
+      }
+      if (res.summary) {
+        setVerifyStatus(
+          fmt(T.verifyDone, {
+            p: res.summary.passed,
+            f: res.summary.failed,
+            s: res.summary.skipped,
+          }),
+          res.summary.failed > 0,
+        );
+      }
+    });
+  }
+
   /* ---------- wiring ---------- */
 
   function wire() {
@@ -723,6 +1046,21 @@
     if (el.btnUpdate) el.btnUpdate.addEventListener("click", checkInstallerUpdate);
     if (el.updateApply) el.updateApply.addEventListener("click", applyInstallerUpdate);
 
+    if (el.toVerify) el.toVerify.addEventListener("click", openVerify);
+    if (el.btnVerify) el.btnVerify.addEventListener("click", openVerify);
+    if (el.verifyBack) el.verifyBack.addEventListener("click", closeVerify);
+    if (el.verifyAll) el.verifyAll.addEventListener("click", () => startVerify(""));
+    if (el.verifyStop) el.verifyStop.addEventListener("click", stopVerify);
+    if (el.verifyFolder) el.verifyFolder.addEventListener("click", pickVerifyFolder);
+    if (el.verifyScript) {
+      el.verifyScript.addEventListener("click", () =>
+        call("OpenVerifyScript").catch((err) => setVerifyStatus(String(err), true)),
+      );
+    }
+    if (el.verifyLogs) {
+      el.verifyLogs.addEventListener("click", () => call("OpenLogFolder").catch(() => {}));
+    }
+
     $("#close-done").addEventListener("click", () => call("QuitApp"));
     $("#close-error").addEventListener("click", () => call("QuitApp"));
     $("#btn-close").addEventListener("click", () => call("QuitApp"));
@@ -731,6 +1069,8 @@
 
   function subscribe() {
     if (!eventsApi || !eventsApi.EventsOn) return;
+
+    subscribeVerify();
 
     eventsApi.EventsOn("install:progress", renderProgress);
     eventsApi.EventsOn("install:done", showDone);
@@ -817,6 +1157,7 @@
     dir: "C:\\Users\\you\\AppData\\Local\\Nebula\\Client",
     installed: null,
     timer: null,
+    verifyTimer: null,
   };
 
   const mockListeners = {};
@@ -857,6 +1198,29 @@
       case "Uninstall":
         mock.installed = null;
         return Promise.resolve({ dir: mock.dir, filesRemoved: !args[0], shortcutsRemoved: 2 });
+      case "VerifySetup":
+        return Promise.resolve(mockVerifySetup());
+      case "VerifyPlan":
+        return Promise.resolve(mockVerifyPlan());
+      case "VerifyRunning":
+        return Promise.resolve(false);
+      case "VerifyRun":
+        return mockVerifyRun(args[0] || "");
+      case "VerifyStop":
+        clearTimeout(mock.verifyTimer);
+        mock.verifyTimer = null;
+        emit("verify:done", {
+          exitCode: 1,
+          stopped: true,
+          error: "",
+          steps: [{ id: "installer-test", status: "stopped", exit: 0 }],
+          summary: { steps: 1, passed: 0, failed: 0, skipped: 0 },
+        });
+        return Promise.resolve();
+      case "VerifyPickRoot":
+        return Promise.resolve(mockVerifySetup());
+      case "OpenVerifyScript":
+        return Promise.resolve(null);
       default:
         return Promise.resolve(null);
     }
@@ -911,6 +1275,105 @@
       }
     }, 160);
     return Promise.resolve({});
+  }
+
+  // The verification mock exists for design review in a plain browser, where
+  // no bridge and no PowerShell exist. It prints the same markers the script
+  // prints, so the chips are drawn from marker-shaped events only.
+  function mockVerifySetup() {
+    return {
+      found: true,
+      root: "C:\\Projects\\Nebula",
+      script: "C:\\Projects\\Nebula\\Nebula-Installer\\scripts\\verify-locally.ps1",
+      command: "powershell -ExecutionPolicy Bypass -File .\\scripts\\verify-locally.ps1 -Root ..",
+      reason: "",
+    };
+  }
+
+  function mockVerifyPlan() {
+    return {
+      version: 1,
+      root: "C:\\Projects\\Nebula",
+      steps: [
+        {
+          id: "installer-test",
+          name: "Installer: go test",
+          repo: "Nebula-Installer",
+          dir: mock.dir,
+          command: "go test -count=1 ./internal/... ./cmd/...",
+          needsEnv: "",
+          required: false,
+          available: true,
+          skipReason: "",
+        },
+        {
+          id: "installer-gitleaks",
+          name: "Installer: gitleaks (whole history)",
+          repo: "Nebula-Installer",
+          dir: mock.dir,
+          command: "gitleaks detect --no-banner --redact",
+          needsEnv: "",
+          required: false,
+          available: false,
+          skipReason: "gitleaks is not in PATH",
+        },
+        {
+          id: "installer-wails-build",
+          name: "Installer: wails build (windows/amd64)",
+          repo: "Nebula-Installer",
+          dir: mock.dir,
+          command: "wails build -clean -platform windows/amd64",
+          needsEnv: "",
+          required: false,
+          available: true,
+          skipReason: "",
+        },
+      ],
+    };
+  }
+
+  function mockVerifyRun(id) {
+    const steps = mockVerifyPlan().steps.filter((step) => !id || step.id === id);
+    let at = 0;
+    const tick = () => {
+      if (at >= steps.length) {
+        const results = steps.map((step) => ({
+          id: step.id,
+          status: step.available ? "passed" : "skipped",
+          exit: 0,
+        }));
+        emit("verify:done", {
+          exitCode: 0,
+          stopped: false,
+          error: "",
+          steps: results,
+          summary: {
+            steps: results.length,
+            passed: results.filter((result) => result.status === "passed").length,
+            failed: 0,
+            skipped: results.filter((result) => result.status === "skipped").length,
+          },
+        });
+        return;
+      }
+      const step = steps[at];
+      at += 1;
+      emit("verify:step", { id: step.id, status: "running", exit: 0 });
+      emit("verify:line", { text: "=== " + step.id });
+      emit("verify:line", { text: "    " + step.name });
+      emit("verify:line", { text: "    $ " + step.command });
+      emit("verify:line", {
+        text: (step.available ? "--- PASS: " : "--- SKIP: ") + step.id,
+      });
+      emit("verify:step", {
+        id: step.id,
+        status: step.available ? "passed" : "skipped",
+        exit: 0,
+      });
+      mock.verifyTimer = setTimeout(tick, 260);
+    };
+    mock.verifyTimer = setTimeout(tick, 140);
+    return Promise.resolve();
   }
 
   boot();

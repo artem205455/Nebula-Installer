@@ -38,6 +38,19 @@ const (
 	CodeManifestURL = "manifest_url_mismatch"
 	// CodeUpstream means the asset stream failed after the headers were sent.
 	CodeUpstream = "upstream_failed"
+	// CodeSkinsNotConfigured means SKINS_URL is not set: the Nebula Skins API
+	// is not placed behind this server, and the prefix says so instead of
+	// answering a connection error nobody can explain.
+	CodeSkinsNotConfigured = "skins_not_configured"
+	// CodeSkinsUnavailable means the Nebula Skins service did not answer: the
+	// request reached this server, and the service behind it refused, failed or
+	// timed out.
+	CodeSkinsUnavailable = "skins_unavailable"
+	// CodeMethodNotAllowed means a method that the Skins API does not use was
+	// sent to its prefix. It is refused here, before the service sees it, so a
+	// method that the mux did not register for the prefix cannot reach the
+	// service through another route.
+	CodeMethodNotAllowed = "method_not_allowed"
 )
 
 // Error is an HTTP error with a stable code and a message safe to return to a
@@ -71,14 +84,17 @@ func newError(code, detail string, err error) *Error {
 // statusFor is the single place where a code becomes an HTTP status.
 func statusFor(code string) int {
 	switch code {
-	case CodeNotConfigured:
+	case CodeNotConfigured, CodeSkinsNotConfigured:
 		return http.StatusServiceUnavailable
 	case CodeNotFound, CodeNotServed:
 		return http.StatusNotFound
+	case CodeMethodNotAllowed:
+		return http.StatusMethodNotAllowed
 	case CodeGitHubUnreachable:
 		return http.StatusGatewayTimeout
 	case CodeGitHubAuth, CodeGitHubRateLimited, CodeGitHubError,
-		CodeManifestInvalid, CodeManifestComponent, CodeManifestURL, CodeUpstream:
+		CodeManifestInvalid, CodeManifestComponent, CodeManifestURL, CodeUpstream,
+		CodeSkinsUnavailable:
 		return http.StatusBadGateway
 	default:
 		return http.StatusInternalServerError

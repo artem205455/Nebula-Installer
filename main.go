@@ -9,6 +9,8 @@ import (
 	"os"
 
 	"github.com/nebula-client/installer/internal/config"
+	"github.com/nebula-client/installer/internal/netroute"
+	"github.com/nebula-client/installer/internal/platform"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -22,6 +24,13 @@ import (
 var assets embed.FS
 
 func main() {
+	// A hand-built 32-bit binary would otherwise start and fail deep inside an
+	// install. The shipped build is windows/amd64, which Windows already refuses
+	// on 32-bit-only systems; this is the safety net for local builds.
+	if err := platform.Supported(); err != nil {
+		log.Fatalf("nebula installer: %v", err)
+	}
+
 	// Windows starts the same executable from the Apps & features entry; there
 	// is no second uninstaller binary to ship, and no window to open.
 	if len(os.Args) > 1 && os.Args[1] == config.UninstallFlag {
@@ -30,7 +39,17 @@ func main() {
 
 	app := NewApp()
 
-	err := wails.Run(&options.App{
+	// One route for every request this process makes. A mode that is not one of
+	// the three stops the start instead of quietly becoming direct: a typo in a
+	// service file must be visible before a package is fetched over it.
+	rule, err := netroute.FromEnv(os.Getenv)
+	if err != nil {
+		log.Fatalf("nebula installer: %v", err)
+	}
+	netroute.SetRule(rule)
+	log.Printf("nebula installer: network route %s", rule.Mode())
+
+	err = wails.Run(&options.App{
 		Title:            config.ProductName,
 		Width:            config.WindowWidth,
 		Height:           config.WindowHeight,

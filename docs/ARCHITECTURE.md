@@ -12,7 +12,7 @@ points downwards.
 ┌───────────────────────────▼──────────────────────────────────┐
 │ app.go — the UI boundary                                     │
 │   validation, one goroutine per run, state snapshot,         │
-│   localStorage-free; emits install:progress/done/error/state │
+│   localStorage-free; emits install:* and verify:* events    │
 └───────────────────────────┬──────────────────────────────────┘
                             │ installer.Options / installer.Run
 ┌───────────────────────────▼──────────────────────────────────┐
@@ -56,6 +56,28 @@ use it directly.
 | `manifest` | the signed release document | `component` is signed, so a client package can never pass as a launcher |
 | `paths` | folders | `%VAR%` expansion, writability probe, stale temp sweep |
 | `version` | comparisons | prerelease-aware semver precedence |
+| `localcheck` | the repository's verification script | steps come from the script's own plan, outcomes from its own markers; a step that did not run is never reported as passed |
+
+## The verification screen
+
+`internal/localcheck` is the only package that starts a process other than the
+installation's own shell calls. It does not implement a check: it asks
+`scripts/verify-locally.ps1` for its plan (`-Plan`), runs the script — whole, or
+one step with `-Only <id>` — and reads the markers it prints:
+
+```
+=== <id>               a step started
+--- PASS: <id>         it passed
+--- FAIL: <id> (exit)  it failed
+--- SKIP: <id>         it could not run, and the reason follows
+```
+
+The window draws only what those markers say, through `verify:line`,
+`verify:step` and `verify:done`. A step that printed no marker is closed as
+unfinished, or as stopped when the user stopped the run, so nothing can look
+verified without the script having said so. Stopping kills the process tree:
+a `go test` left behind would keep writing into the build cache after the
+window said the run had stopped.
 
 ## The progress model
 

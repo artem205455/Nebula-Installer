@@ -3,7 +3,7 @@
 # database and user for a machine that runs the API directly.
 #
 #   docker compose -f skins/docker-compose.yml up -d mysql
-#   cp skins/.env.example skins/.env    # the password here matches the two below
+#   cp skins/skins.env.example skins/.env    # the password here matches the two below
 #   go run ./skins/cmd/nebula-skins
 services:
   mysql:

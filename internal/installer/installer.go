@@ -26,6 +26,8 @@ import (
 	"github.com/nebula-client/installer/internal/manifest"
 	"github.com/nebula-client/installer/internal/netroute"
 	"github.com/nebula-client/installer/internal/paths"
+	"github.com/nebula-client/installer/internal/pearch"
+	"github.com/nebula-client/installer/internal/platform"
 	"github.com/nebula-client/installer/internal/shortcut"
 	"github.com/nebula-client/installer/internal/uninstall"
 	"github.com/nebula-client/installer/internal/verify"
@@ -316,6 +318,21 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 
 	if _, statErr := os.Stat(filepath.Join(staging, entry)); statErr != nil {
 		return nil, fmt.Errorf("%w: the package does not contain %s", ErrPackage, entry)
+	}
+
+	// A signed package is not necessarily a runnable one. Read the launcher's
+	// PE machine field before anything is copied into the install folder: a
+	// 32-bit launcher cannot drive the Wails-based product, and an ARM64 one
+	// cannot start on this x64 build. Refusing here leaves the machine clean.
+	launcher := filepath.Join(staging, entry)
+	machine, machineErr := pearch.Machine(launcher)
+	if machineErr != nil {
+		return nil, fmt.Errorf("%w: the launcher's PE header could not be read: %v",
+			ErrArchitecture, machineErr)
+	}
+	if machine != pearch.MachineAMD64 {
+		return nil, fmt.Errorf("%w: the package holds a %s launcher, but Nebula runs on %s",
+			ErrArchitecture, pearch.Name(machine), platform.SupportedSummary())
 	}
 
 	// --- commit -------------------------------------------------------------
