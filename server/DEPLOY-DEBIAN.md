@@ -31,8 +31,10 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" \
   -o nebula-server ./cmd/nebula-server
 ```
 
-CI also publishes `build/server/nebula-server.zip` as the `nebula-server`
-artifact of the `build` job, which contains the same binary.
+CI's `build` job runs the same build for Linux and for Windows
+(`GOOS=windows`), so a broken build is caught before a release; it uploads no
+binaries to Actions Artifacts, so build the one you install with the command
+above.
 
 ## 2. Install it
 
