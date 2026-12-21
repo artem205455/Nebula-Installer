@@ -1,5 +1,9 @@
 name: Security
 
+# Go proxy streams occasionally reset on hosted runners; HTTP/1.1 is reliable.
+env:
+  GODEBUG: http2client=0
+
 # Two scanners on the repository that holds the deployed service, its token and
 # its database. They run here because this is the only place they can run at
 # all: there is no shell on the machine the change was written on, and these
@@ -32,7 +36,7 @@ concurrency:
 jobs:
   gitleaks:
     name: gitleaks
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     # The action lists the pull request's own commits to scan them, which is a
     # read of `pull-requests`; it writes nothing. Without it the scan fails
     # with 403 rather than answering, which is what the first run taught.
@@ -62,7 +66,7 @@ jobs:
 
   govulncheck:
     name: govulncheck
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -71,6 +75,8 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.x"
+          cache: true
+          cache-dependency-path: go.mod
 
       - name: Use the Go toolchain selected by setup-go
         shell: bash
@@ -86,7 +92,15 @@ jobs:
       # The scanner needs the module graph, and this repository carries no
       # go.sum: the same resolution the `test` job does.
       - name: Resolve modules
-        run: go mod tidy
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if go mod tidy; then exit 0; fi
+            echo "go mod tidy failed (attempt ${attempt}); retrying"
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       # A pinned scanner, not @latest: the newest x/vuln needs Go 1.26, and
       # this project is Go 1.22 (Forge 1.8.9's toolchain is not this one).

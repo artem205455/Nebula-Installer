@@ -1,10 +1,16 @@
 name: CI
 
-# Two required checks, both real:
+# The Go proxy's HTTP/2 stream occasionally resets on a hosted runner; HTTP/1.1
+# keeps the module download and checksum lookup reliable.
+env:
+  GODEBUG: http2client=0
+
+# Two required checks, both real, on GitHub-hosted ubuntu-latest runners:
 #   test   — go vet, the unit and integration tests, and a release-tool
 #            self-test that signs a launcher fixture and a client fixture with a
-#            throwaway key (never published)
-#   build  — the Windows installer, compiled by wails build
+#            throwaway key (never published); with the skins job against a
+#            real MySQL server
+#   build  — the Windows installer, cross-compiled by wails build
 on:
   push:
     branches: [main]
@@ -21,7 +27,7 @@ concurrency:
 jobs:
   test:
     name: test
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     steps:
       # The token this checkout keeps is not needed by any step here: the job
       # reads the repository and pushes nothing, so it is not left in the
@@ -32,11 +38,20 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.25.x"
+          go-version: "1.26.x"
           cache: true
+          cache-dependency-path: go.mod
 
       - name: Resolve modules
-        run: go mod tidy
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if go mod tidy; then exit 0; fi
+            echo "go mod tidy failed (attempt ${attempt}); retrying"
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       # The root package is a Wails GUI app and needs GTK/WebKit headers to
       # link on Linux, so the Linux job checks the platform independent code and
@@ -150,9 +165,9 @@ jobs:
   # VPS runs.
   skins:
     name: skins
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     env:
-      SKINS_TEST_DSN: "nebula:nebula@tcp(127.0.0.1:33182)/nebula_skins_test?parseTime=true&loc=UTC"
+      SKINS_TEST_DSN: "nebula:nebula@tcp(127.0.0.1:3306)/nebula_skins_test?parseTime=true&loc=UTC"
       SKINS_REQUIRE_DB: "1"
     steps:
       # The token this checkout keeps is not needed by any step here: the job
@@ -162,76 +177,47 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Start local MySQL without Docker or systemd
+      - name: Start local MySQL
         shell: bash
         run: |
           set -euo pipefail
-          prefix="/home/container/nebula-data/tools/conda/env"
-          if [ ! -x "$prefix/bin/mysqld" ]; then
-            micromamba_bin="$(command -v micromamba || true)"
-            if [ -z "$micromamba_bin" ]; then
-              micromamba_bin="$(find /home/container/nebula-data/tools -type f -name micromamba -perm -111 -print -quit 2>/dev/null || true)"
-            fi
-            if [ -z "$micromamba_bin" ]; then
-              echo "::error::micromamba was not found; cannot provision the local MySQL test server"
-              exit 1
-            fi
-            "$micromamba_bin" install --yes --prefix "$prefix" --channel conda-forge "mysql-server=9.7.4"
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mysql-server
+          sudo service mysql start
+          # On the hosted Ubuntu image MySQL's root may answer only with its
+          # image password, an empty password, or auth_socket: try each in turn.
+          MYSQL="sudo mysql"
+          if sudo mysql -uroot -proot -e 'SELECT 1' >/dev/null 2>&1; then
+            MYSQL="sudo mysql -uroot -proot"
+          elif sudo mysql -uroot -e 'SELECT 1' >/dev/null 2>&1; then
+            MYSQL="sudo mysql -uroot"
           fi
-          test -x "$prefix/bin/mysqld" || { echo "::error::MySQL server binary is missing"; exit 1; }
-
-          data="$RUNNER_TEMP/nebula-mysql-data"
-          pidfile="$RUNNER_TEMP/nebula-mysql.pid"
-          logfile="$RUNNER_TEMP/nebula-mysql.log"
-          initfile="$RUNNER_TEMP/nebula-mysql-init.sql"
-          rm -rf "$data" "$pidfile" "$logfile" "$initfile"
-          mkdir -p "$data"
-
-          "$prefix/bin/mysqld" --no-defaults --initialize-insecure \
-            --basedir="$prefix" --datadir="$data" --user="$(id -un)"
-
-          cat > "$initfile" <<'SQL'
+          $MYSQL <<'SQL'
           CREATE DATABASE IF NOT EXISTS nebula_skins_test;
           CREATE USER IF NOT EXISTS 'nebula'@'127.0.0.1' IDENTIFIED BY 'nebula';
           GRANT ALL PRIVILEGES ON nebula_skins_test.* TO 'nebula'@'127.0.0.1';
           FLUSH PRIVILEGES;
           SQL
 
-          "$prefix/bin/mysqld" --no-defaults \
-            --basedir="$prefix" --datadir="$data" \
-            --port=33182 --bind-address=127.0.0.1 --mysqlx=0 \
-            --init-file="$initfile" --pid-file="$pidfile" \
-            --log-error="$logfile" --user="$(id -un)" &
-          server_pid=$!
-          printf '%s\n' "$server_pid" > "$RUNNER_TEMP/nebula-mysql-process.pid"
-
-          ready=""
-          for _ in $(seq 1 60); do
-            if grep -qi "ready for connections" "$logfile" 2>/dev/null; then
-              ready=1
-              break
-            fi
-            if ! kill -0 "$server_pid" 2>/dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          if [ -z "$ready" ]; then
-            cat "$logfile" 2>/dev/null || true
-            echo "::error::local MySQL did not become ready"
-            exit 1
-          fi
-          rm -f "$initfile"
-
 
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.25.x"
+          go-version: "1.26.x"
           cache: true
+          cache-dependency-path: go.mod
 
       - name: Resolve modules
-        run: go mod tidy
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if go mod tidy; then exit 0; fi
+            echo "go mod tidy failed (attempt ${attempt}); retrying"
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       - name: gofmt
         run: |
@@ -298,22 +284,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pidfile="$RUNNER_TEMP/nebula-mysql-process.pid"
-          if [ -f "$pidfile" ]; then
-            pid="$(cat "$pidfile")"
-            kill "$pid" 2>/dev/null || true
-            for _ in $(seq 1 10); do
-              kill -0 "$pid" 2>/dev/null || break
-              sleep 1
-            done
-            kill -9 "$pid" 2>/dev/null || true
-            rm -f "$pidfile"
-          fi
+          sudo service mysql stop || true
 
 
   build:
     name: build
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     steps:
       # The token this checkout keeps is not needed by any step here: the job
       # reads the repository and pushes nothing, so it is not left in the
@@ -324,8 +300,21 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.25.x"
+          go-version: "1.26.x"
           cache: true
+          cache-dependency-path: go.mod
+
+      # Wails cross-compiles the Windows executable on Linux and needs mingw-w64
+      # for the C parts of the Windows build; the hosted image has no mingw by
+      # default and has passwordless sudo.
+      - name: Install the Windows cross toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mingw-w64
+          x86_64-w64-mingw32-g++ --version | head -1
 
       - name: Install Wails
         shell: bash
@@ -333,7 +322,14 @@ jobs:
 
       - name: Resolve modules
         shell: bash
-        run: go mod tidy
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if go mod tidy; then exit 0; fi
+            echo "go mod tidy failed (attempt ${attempt}); retrying"
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       # The Windows-only packages are compiled and exercised here: this is the
       # only runner where the registry entry, the .lnk files, the disk probe and
@@ -408,10 +404,11 @@ jobs:
           GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/server/nebula-server.exe ./cmd/nebula-server
           test -f build/server/nebula-server
           test -f build/server/nebula-server.exe
-          python -c "import zipfile;z=zipfile.ZipFile('build/server/nebula-server.zip','w',zipfile.ZIP_DEFLATED);[z.write('build/server/'+f,f) for f in ('nebula-server','nebula-server.exe')];z.close()"
+          python3 -c "import zipfile;z=zipfile.ZipFile('build/server/nebula-server.zip','w',zipfile.ZIP_DEFLATED);[z.write('build/server/'+f,f) for f in ('nebula-server','nebula-server.exe')];z.close()"
           ls -la build/server
 
       - name: Keep the distribution server
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nebula-server
@@ -423,6 +420,7 @@ jobs:
           retention-days: 14
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        continue-on-error: true
         with:
           name: NebulaInstaller
           path: |

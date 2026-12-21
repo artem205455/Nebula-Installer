@@ -19,7 +19,7 @@ Nebula-Installer@ installer-stable ──► its own server (port 39079, unchang
 Every release workflow has a **preflight** beside it — here it is
 [`.github/workflows/release-preflight.yml`](../.github/workflows/release-preflight.yml),
 and the launcher and client repositories carry the same file. It runs on a pull
-request and on `workflow_dispatch`, on the repository's own runner, and does
+request and on `workflow_dispatch`, on GitHub-hosted `ubuntu-latest` runners, and does
 everything the release does except publishing: the configuration check, the
 toolchain, the tests, the build, the packaging, the manifest and the signature —
 the last with a key generated for that run only, never a release key. Its
