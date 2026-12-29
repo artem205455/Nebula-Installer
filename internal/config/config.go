@@ -20,7 +20,7 @@ const (
 	Publisher = "Nebula"
 	// InstallerVersion is the version of the installer itself. It is compared
 	// against manifest.required_installer before a release is installed.
-	InstallerVersion = "1.0.0"
+	InstallerVersion = "1.1.0"
 	// Channel is the release channel the installer tracks.
 	Channel = "stable"
 
@@ -55,8 +55,8 @@ const (
 	StagingDir = ".nebula-staging"
 
 	// WindowWidth and WindowHeight are the fixed installer window size.
-	WindowWidth  = 430
-	WindowHeight = 520
+	WindowWidth  = 780
+	WindowHeight = 500
 
 	// MaxManifestBytes caps the size of a manifest response.
 	MaxManifestBytes = 1 << 20

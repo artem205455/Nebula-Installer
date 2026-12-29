@@ -15,7 +15,8 @@
 
   const I18N = {
     ru: {
-      next: "Далее",
+      next: "Настроить установку",
+      settings: "Параметры установки",
       installPath: "Путь установки",
       browse: "Обзор",
       createShortcut: "Создать ярлык",
@@ -98,7 +99,8 @@
       },
     },
     en: {
-      next: "Next",
+      next: "Set up installation",
+      settings: "Installation options",
       installPath: "Install folder",
       browse: "Browse",
       createShortcut: "Create a desktop shortcut",
@@ -342,23 +344,24 @@
 
   function resetProgress() {
     state.percent = 0;
-    el.bar.style.width = "0%";
-    el.bar.classList.remove("moving");
+    el.bar.style.width = "100%";
+    el.bar.style.transform = "scaleX(0)";
     el.percent.textContent = "0%";
-    el.stage.textContent = "";
+    el.stage.textContent = T.checking;
+    $("#transfer").textContent = "";
   }
 
-  // Real progress only, and never backwards: the backend already reports a
-  // monotonic percentage, and this keeps a late or repeated event from moving the
-  // bar back. The highlight follows the bar, so an install that has not started
-  // moving does not look busy.
   function renderProgress(p) {
-    const incoming = Number(p && p.percent);
+    if (!p || state.screen !== "install") return;
+    const incoming = Number(p.percent);
     if (Number.isFinite(incoming) && incoming > state.percent) {
       state.percent = Math.min(100, incoming);
     }
-    el.bar.style.width = state.percent + "%";
-    el.bar.classList.toggle("moving", state.percent > 0);
+    el.bar.style.transform = `scaleX(${state.percent / 100})`;
+    const speed = p.speedBps > 0 ? `   ${formatBytes(p.speedBps)}/s` : "";
+    $("#transfer").textContent = p.stage === "download" && p.bytesTotal > 0
+      ? `${formatBytes(p.bytesDone) || '0 B'} / ${formatBytes(p.bytesTotal)}${speed}` : "";
+    if (["commit", "shortcut", "cleanup", "done"].includes(p.stage)) el.cancel.disabled = true;
     el.percent.textContent = Math.floor(state.percent) + "%";
     if (p && p.stage) {
       const labels = STAGES[lang] || {};
@@ -389,6 +392,7 @@
     state.repairing = false;
     if (res && res.version) state.installed = { version: res.version };
     updateDoneActions();
+    if (res?.warnings?.length) el.doneDetail.textContent += " — " + res.warnings.join("; ");
     show("done");
   }
 
@@ -999,7 +1003,10 @@
     });
 
     el.path.addEventListener("change", syncTarget);
-    el.path.addEventListener("blur", syncTarget);
+    el.path.addEventListener("input", () => renderHint("", false));
+    $("#btn-close").addEventListener("click", (event) => {
+      if (state.busy) event.stopImmediatePropagation();
+    });
     el.start.addEventListener("click", startInstall);
     el.cancel.addEventListener("click", cancelInstall);
     el.retry.addEventListener("click", backToSettings);
@@ -1102,8 +1109,29 @@
   // served straight from the frontend folder.
 
   async function boot() {
-    const startedAt = Date.now();
+    const ru = lang === "ru";
+    T.manage = ru ? "Обслуживание" : "Maintenance";
+    T.play = ru ? "Запустить" : "Launch";
+    T.welcomeLead = ru ? "Установите лаунчер для Windows. При первом запуске он подготовит Java 8, Minecraft 1.8.9 и клиент Nebula." : "Install the Windows launcher. On first launch it sets up Java 8, Minecraft 1.8.9 and Nebula Client.";
+    T.createShortcut = ru ? "Создать ярлыки на рабочем столе и в меню «Пуск»" : "Create desktop and Start menu shortcuts";
     applyI18n();
+    const settings = $('section[data-screen="settings"]');
+    const title = document.createElement('h2');
+    title.textContent = T.settings;
+    settings.prepend(title);
+    const back = document.createElement('button');
+    back.textContent = T.back;
+    back.onclick = () => { if (!state.busy) show('welcome'); };
+    el.start.before(back);
+    el.next.parentNode.prepend(el.next);
+    for (const [button, path] of [
+      [el.toVerify, 'M3 5h18v14H3z M6 9l3 3-3 3m6 0h5'],
+      [el.toManage, 'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z'],
+      [el.browse, 'M2 5h8l2 3h10v12H2z'],
+      [el.start, 'M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6']
+    ]) button.insertAdjacentHTML('afterbegin', `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`);
+    el.stage.setAttribute('role', 'status');
+    el.percent.insertAdjacentHTML('afterend', '<p id="transfer"></p>');
     wire();
 
     if (!(await waitForBridge(4000))) {
@@ -1136,11 +1164,7 @@
       console.warn("[nebula] bootstrap failed", err);
     }
 
-    // Hold the mark for a moment so a fast start does not flash through the
-    // splash, then hand over to the first real screen. Nothing here implies
-    // progress: the splash only says the window is alive.
-    const remaining = Math.max(0, 320 - (Date.now() - startedAt));
-    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+    if (state.screen !== "boot") return;
 
     if (state.busy) {
       resetProgress();

@@ -79,7 +79,7 @@ func stageLabel(s Stage) string {
 	case StageManifest:
 		return "Reading release manifest"
 	case StageDownload:
-		return "Downloading Nebula Client"
+		return "Downloading Nebula Launcher"
 	case StageVerify:
 		return "Verifying SHA-256 checksum"
 	case StageDecrypt:

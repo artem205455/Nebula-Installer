@@ -14,6 +14,8 @@ env:
 on:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths: ["docs/releases/1.1.0.md"]
   workflow_dispatch:
 
 permissions:
@@ -24,7 +26,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  windows:
+    if: github.ref != 'refs/heads/main' || github.event_name != 'push' || github.event.head_commit.message == 'Release Nebula Installer 1.1.0'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - run: go mod tidy
+      - run: go test -v -count=1 ./internal/installer -run TestInstallThenReinstall
   release:
+    needs: windows
     name: Build and publish the installer
     runs-on: ubuntu-latest
     # Publishing is a reviewable act: this environment is where the repository
