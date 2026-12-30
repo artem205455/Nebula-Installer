@@ -338,18 +338,18 @@ jobs:
         shell: bash
         run: go test -count=1 ./internal/uninstall ./internal/shortcut ./internal/paths ./internal/brandicon
 
-      # The executable's icon comes from the project's own PNG, not from the
-      # framework's default: cmd/nebula-icon writes build/windows/icon.ico with
-      # every size Windows asks for, and the original PNG is copied unchanged to
-      # build/appicon.png. That is where wails build picks both up.
+      # The executable's icon comes from the project's own SVG, not from the
+      # framework's default: cmd/nebula-icon rasterises frontend/dist/logo.svg,
+      # writes build/windows/icon.ico with every size Windows asks for and the
+      # 256px build/appicon.png. That is where wails build picks both up.
       - name: Generate the Windows icon from the logo
         shell: bash
         run: |
           set -euo pipefail
-          test -f frontend/dist/logo.png || { echo "::error::frontend/dist/logo.png is missing"; exit 1; }
-          go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
+          test -f frontend/dist/logo.svg || { echo "::error::frontend/dist/logo.svg is missing"; exit 1; }
+          go run ./cmd/nebula-icon -src frontend/dist/logo.svg -out build/windows/icon.ico
           mkdir -p build
-          cp frontend/dist/logo.png build/appicon.png
+          go run ./cmd/nebula-icon -src frontend/dist/logo.svg -out build/appicon.png
 
       # The launcher manifest URL is baked in at build time. CI builds with the
       # configured URL when the variable exists and falls back to the built-in

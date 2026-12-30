@@ -1104,8 +1104,8 @@
     });
   }
 
-  // The mark is frontend/dist/logo.png, the project's own file, embedded as it
-  // is. There is nothing to fall back to and nothing to re-encode: the image is
+  // The mark is frontend/dist/logo.svg, the project's own vector, embedded as it
+  // is. There is nothing to fall back to and nothing to re-encode: the file is
   // served straight from the frontend folder.
 
   async function boot() {

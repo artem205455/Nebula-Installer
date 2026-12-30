@@ -110,16 +110,17 @@ job.
 
 ## The icon in the executable
 
-`frontend/dist/logo.png` is the mark, and it is the only source of the artwork.
-`cmd/nebula-icon` reads it — without redrawing, recolouring or cropping anything —
-and writes:
+`frontend/dist/logo.svg` is the mark, and it is the only source of the artwork.
+Its curves, gradient stops and strokes are the product's own vector, the same
+mark Nebula-Launcher and Nebula Client draw. `cmd/nebula-icon` reads it — the
+raster is the SVG itself, never a redrawn copy — and writes:
 
-* `build/appicon.png`, the original PNG copied byte for byte, which is the Wails
+* `build/appicon.png`, the 256 px raster of the mark, which is the Wails
   application icon;
-* `build/windows/icon.ico` with 16, 24, 32, 48, 64, 128 and 256 px frames, decoded
-  and scaled with an area filter that keeps the proportions and the transparency.
-  That is where `wails build` picks up the Windows icon used by the EXE, Explorer,
-  the taskbar, the window title and every shortcut.
+* `build/windows/icon.ico` with 16, 24, 32, 48, 64, 128 and 256 px frames, scaled
+  from that raster with an area filter that keeps the proportions and the
+  transparency. That is where `wails build` picks up the Windows icon used by
+  the EXE, Explorer, the taskbar, the window title and every shortcut.
 
 CI generates both before the build, and after the build runs
 `go run ./cmd/nebula-brandicon -verify-pe build/bin/NebulaInstaller.exe`. That
@@ -178,7 +179,7 @@ These are integration points, deliberately isolated:
 │   ├── index.html               Splash, welcome, settings, installing, done, error, verification
 │   ├── styles.css               Dark graphite surface, the site's blue accents
 │   ├── app.js                   Bindings, events, i18n (ru/en), design mock
-│   └── logo.png                 The Nebula mark, the project's own file as it is
+│   └── logo.svg                 The Nebula mark, the product's own vector
 ├── internal/
 │   ├── archive/                 Safe zip extraction
 │   ├── config/                  Constants and build-time overridable defaults
@@ -217,8 +218,8 @@ go test ./internal/... ./cmd/...   # unit + integration tests, no network needed
 wails dev                          # live development window
 
 # The EXE icon comes from the mark; wails build reads it from build/.
-go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
-cp frontend/dist/logo.png build/appicon.png
+go run ./cmd/nebula-icon -src frontend/dist/logo.svg -out build/windows/icon.ico
+go run ./cmd/nebula-icon -src frontend/dist/logo.svg -out build/appicon.png
 wails build -platform windows/amd64
 # -> build/bin/NebulaInstaller.exe, with the Nebula icon inside the PE
 

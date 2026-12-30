@@ -126,16 +126,17 @@ jobs:
               ;;
           esac
 
-      # The released EXE carries the project's own PNG: the ICO is generated from
-      # it at every size Windows asks for, and the PNG itself is the Wails icon.
+      # The released EXE carries the project's own SVG mark: cmd/nebula-icon
+      # rasterises frontend/dist/logo.svg into the ICO at every size Windows asks
+      # for and into the 256px PNG the Wails build reads as the application icon.
       - name: Generate the Windows icon from the logo
         shell: bash
         run: |
           set -euo pipefail
-          test -f frontend/dist/logo.png || { echo "::error::frontend/dist/logo.png is missing"; exit 1; }
-          go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
+          test -f frontend/dist/logo.svg || { echo "::error::frontend/dist/logo.svg is missing"; exit 1; }
+          go run ./cmd/nebula-icon -src frontend/dist/logo.svg -out build/windows/icon.ico
           mkdir -p build
-          cp frontend/dist/logo.png build/appicon.png
+          go run ./cmd/nebula-icon -src frontend/dist/logo.svg -out build/appicon.png
 
       - name: Build the installer
         shell: bash

@@ -100,18 +100,19 @@ when the `dev` tag is present, and `SkipSignature` is refused otherwise.
 
 ## Logo and window icon
 
-The interface uses one file, `frontend/dist/logo.png`:
+The interface uses one file, `frontend/dist/logo.svg`:
 
 * title bar on the first two screens — 18 px high;
 * installation screen — 104 px high, centred.
 
-It is drawn with `object-fit: contain`, so it is never stretched or cropped
-whatever its aspect ratio. The file is the project's own PNG on a transparent
-background; `logo.svg` no longer exists in the repository.
+It is drawn with `object-fit: contain`, so it is never stretched or cropped.
+The file is the product's vector mark on a transparent background, the same
+mark Nebula-Launcher and Nebula Client draw; no raster copy is kept beside it.
 
-`wails build` reads two Windows resources, both taken from that same PNG:
+`wails build` reads two Windows resources, both generated from that same SVG by
+`cmd/nebula-icon`:
 
-* `build/appicon.png` — the original PNG, copied unchanged by the build.
+* `build/appicon.png` — the 256 px raster of the mark.
 * `build/windows/icon.ico` — the sizes Windows asks for (16, 24, 32, 48, 64, 128,
   256), written by `cmd/nebula-icon`. Without it the EXE keeps the default Wails
   icon, which is why CI runs
@@ -123,8 +124,8 @@ background; `logo.svg` no longer exists in the repository.
 Generate both before a local build:
 
 ```bash
-go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
-cp frontend/dist/logo.png build/appicon.png
+go run ./cmd/nebula-icon -src frontend/dist/logo.svg -out build/windows/icon.ico
+go run ./cmd/nebula-icon -src frontend/dist/logo.svg -out build/appicon.png
 ```
 
 ## Code signing

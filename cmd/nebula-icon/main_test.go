@@ -167,3 +167,77 @@ func TestBuildICORejectsAnUpscaledLogo(t *testing.T) {
 		t.Fatal("a logo smaller than the largest frame must be refused")
 	}
 }
+
+
+// svgLogo is the repository's own mark: the icon is built from it, not from a
+// raster copy kept beside it.
+func svgLogo() string {
+	return filepath.Join("..", "..", "frontend", "dist", "logo.svg")
+}
+
+// The mark's own pixels: violet in the middle of the sparkle, nothing in the
+// corner the sparkle does not reach.
+func checkSvgMark(t *testing.T, frame image.Image, size int) {
+	t.Helper()
+	if _, _, _, alpha := frame.At(0, 0).RGBA(); alpha != 0 {
+		t.Fatalf("the corner is not transparent (alpha %d)", alpha)
+	}
+	r, g, b, alpha := frame.At(size/2, size/2).RGBA()
+	if alpha == 0 {
+		t.Fatal("the centre of the mark is transparent")
+	}
+	if !(b > r && r > g) {
+		t.Fatalf("the centre of the mark is not the violet gradient: r=%d g=%d b=%d", r>>8, g>>8, b>>8)
+	}
+}
+
+func TestBuildICOFromTheSvgLogo(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "icon.ico")
+	if err := buildICO(svgLogo(), out); err != nil {
+		t.Fatalf("buildICO from logo.svg: %v", err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("read the icon: %v", err)
+	}
+	count := int(binary.LittleEndian.Uint16(data[4:]))
+	if count != len(iconSizes) {
+		t.Fatalf("the icon holds %d frames, want %d", count, len(iconSizes))
+	}
+	for i, want := range iconSizes {
+		offset := icoHeaderSize + i*icoDirEntrySize
+		size := int(binary.LittleEndian.Uint32(data[offset+8:]))
+		start := int(binary.LittleEndian.Uint32(data[offset+12:]))
+		if start+size > len(data) {
+			t.Fatalf("frame %d runs past the file", i)
+		}
+		frame, err := png.Decode(bytes.NewReader(data[start : start+size]))
+		if err != nil {
+			t.Fatalf("frame %d is not a PNG: %v", i, err)
+		}
+		if frame.Bounds().Dx() != want || frame.Bounds().Dy() != want {
+			t.Fatalf("frame %d decodes to %dx%d, want %dx%d", i, frame.Bounds().Dx(), frame.Bounds().Dy(), want, want)
+		}
+		checkSvgMark(t, frame, want)
+	}
+}
+
+func TestBuildAppIconFromTheSvgLogo(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "build", "appicon.png")
+	if err := buildAppIcon(svgLogo(), out); err != nil {
+		t.Fatalf("buildAppIcon from logo.svg: %v", err)
+	}
+	file, err := os.Open(out)
+	if err != nil {
+		t.Fatalf("open the application icon: %v", err)
+	}
+	defer file.Close()
+	frame, err := png.Decode(file)
+	if err != nil {
+		t.Fatalf("the application icon is not a PNG: %v", err)
+	}
+	if frame.Bounds().Dx() != 256 || frame.Bounds().Dy() != 256 {
+		t.Fatalf("the application icon is %dx%d, want 256x256", frame.Bounds().Dx(), frame.Bounds().Dy())
+	}
+	checkSvgMark(t, frame, 256)
+}

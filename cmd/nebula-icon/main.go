@@ -1,11 +1,14 @@
-// Command nebula-icon turns the official Nebula PNG into the multi-size Windows
-// icon that the Wails build embeds in NebulaInstaller.exe and Nebula.exe.
+// Command nebula-icon turns the official Nebula logo into the multi-size
+// Windows icon that the Wails build embeds in NebulaInstaller.exe, and into the
+// 256px PNG the framework reads as the application icon.
 //
-// The logo itself is never redrawn here: the PNG is decoded and scaled with an
-// area filter that keeps its proportions and its transparency, and every
-// embedded frame is a PNG, which Windows 10 and 11 read at any of these sizes.
+// The logo itself is never redrawn here: the SVG mark is rasterised, or a PNG
+// is decoded, and the raster is scaled with an area filter that keeps its
+// proportions and its transparency. Every embedded frame is a PNG, which
+// Windows 10 and 11 read at any of these sizes.
 //
-//	go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
+//	go run ./cmd/nebula-icon -src frontend/dist/logo.svg -out build/windows/icon.ico
+//	go run ./cmd/nebula-icon -src frontend/dist/logo.svg -out build/appicon.png
 package main
 
 import (
@@ -19,6 +22,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // iconSizes are the sizes Windows asks for: the small ones for the taskbar and
@@ -33,31 +37,52 @@ const (
 )
 
 func main() {
-	src := flag.String("src", filepath.Join("frontend", "dist", "logo.png"), "the official Nebula PNG")
-	out := flag.String("out", filepath.Join("build", "windows", "icon.ico"), "the ICO to write")
+	src := flag.String("src", filepath.Join("frontend", "dist", "logo.svg"), "the official Nebula logo (SVG or PNG)")
+	out := flag.String("out", filepath.Join("build", "windows", "icon.ico"), "the ICO or PNG to write")
 	flag.Parse()
 
-	if err := buildICO(*src, *out); err != nil {
+	var err error
+	if strings.EqualFold(filepath.Ext(*out), ".png") {
+		err = buildAppIcon(*src, *out)
+	} else {
+		err = buildICO(*src, *out)
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "nebula-icon: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("nebula-icon: wrote %s from %s (%v)\n", *out, *src, iconSizes)
+	if strings.EqualFold(filepath.Ext(*out), ".png") {
+		fmt.Printf("nebula-icon: wrote %s from %s (256px PNG)\n", *out, *src)
+	} else {
+		fmt.Printf("nebula-icon: wrote %s from %s (%v)\n", *out, *src, iconSizes)
+	}
 }
 
-// buildICO reads srcPath and writes an ICO with one frame per size. It writes
-// through a temporary file, so a failure never leaves a half-written icon where
-// the build expects one.
-func buildICO(srcPath, outPath string) error {
+// loadLogo reads the source logo: an SVG is rasterised onto the 256px canvas,
+// a PNG is decoded as it is.
+func loadLogo(srcPath string) (image.Image, error) {
+	if strings.EqualFold(filepath.Ext(srcPath), ".svg") {
+		img, err := rasterizeSVG(srcPath)
+		if err != nil {
+			return nil, err
+		}
+		return img, nil
+	}
 	file, err := os.Open(srcPath)
 	if err != nil {
-		return fmt.Errorf("cannot open the logo: %w", err)
+		return nil, fmt.Errorf("cannot open the logo: %w", err)
 	}
 	defer file.Close()
-
 	img, err := png.Decode(file)
 	if err != nil {
-		return fmt.Errorf("%s is not a PNG: %w", srcPath, err)
+		return nil, fmt.Errorf("%s is not a PNG: %w", srcPath, err)
 	}
+	return img, nil
+}
+
+// checkLogo refuses a mark that would make an icon frame be stretched or
+// upscaled: the Nebula mark is square and is never redrawn.
+func checkLogo(img image.Image, srcPath string) error {
 	bounds := img.Bounds()
 	if bounds.Dx() != bounds.Dy() {
 		return fmt.Errorf("%s is %dx%d; the Nebula mark is square and must not be stretched",
@@ -66,6 +91,20 @@ func buildICO(srcPath, outPath string) error {
 	if bounds.Dx() < iconSizes[len(iconSizes)-1] {
 		return fmt.Errorf("%s is only %dpx; the 256px frame would be an upscale",
 			srcPath, bounds.Dx())
+	}
+	return nil
+}
+
+// buildICO reads srcPath and writes an ICO with one frame per size. It writes
+// through a temporary file, so a failure never leaves a half-written icon where
+// the build expects one.
+func buildICO(srcPath, outPath string) error {
+	img, err := loadLogo(srcPath)
+	if err != nil {
+		return err
+	}
+	if err := checkLogo(img, srcPath); err != nil {
+		return err
 	}
 
 	frames := make([][]byte, 0, len(iconSizes))
@@ -91,6 +130,39 @@ func buildICO(srcPath, outPath string) error {
 	if err := writeICO(tmp, frames); err != nil {
 		_ = tmp.Close()
 		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, outPath)
+}
+
+// buildAppIcon writes the largest icon frame as the PNG application icon that
+// wails build picks up from build/appicon.png.
+func buildAppIcon(srcPath, outPath string) error {
+	img, err := loadLogo(srcPath)
+	if err != nil {
+		return err
+	}
+	if err := checkLogo(img, srcPath); err != nil {
+		return err
+	}
+
+	size := iconSizes[len(iconSizes)-1]
+	dir := filepath.Dir(outPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("cannot create %s: %w", dir, err)
+	}
+	tmp, err := os.CreateTemp(dir, "appicon-*.png")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+
+	if err := png.Encode(tmp, resizeSquare(img, size)); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("cannot encode the %dpx application icon: %w", size, err)
 	}
 	if err := tmp.Close(); err != nil {
 		return err

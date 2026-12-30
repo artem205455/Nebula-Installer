@@ -4,7 +4,7 @@
 // The framework ships a default icon — a white square with a grey W — and that
 // default is a perfectly valid RT_GROUP_ICON/RT_ICON pair, so counting resources
 // proves nothing. This command compares the images inside the executable with the
-// icon file the build generated from frontend/dist/logo.png, frame by frame, by
+// icon file the build generated from frontend/dist/logo.svg, frame by frame, by
 // their pixels, and refuses an executable that carries a different picture.
 //
 //	go run ./cmd/nebula-brandicon -verify-pe build/bin/NebulaInstaller.exe -ico build/windows/icon.ico
