@@ -1,8 +1,8 @@
 :root {
   --ink: #f5f8ff;
   --quiet: #a4b2c7;
-  --line: #293444;
-  --blue: #69caff;
+  --line: #392b51;
+  --accent: #ab83ff;
   --danger: #ff999d;
   font: 14px/1.5 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;
   color: var(--ink);
@@ -20,14 +20,14 @@ body,h1,h2,p,pre,ul {margin:0}
 .window-buttons {margin-right:8px;--wails-draggable:no-drag}
 button,input {font:inherit;color:inherit}
 button {background:none;border:0;cursor:pointer;padding:0 16px;min-height:40px;border-radius:8px;font-weight:600;transition:background .15s,color .15s}
-button:hover:enabled {background:#202c3b}
+button:hover:enabled {background:#2a2040}
 button:disabled {opacity:.45;cursor:default}
 button:active:enabled {transform:translateY(1px)}
-:focus-visible {outline:2px solid var(--blue);outline-offset:2px}
+:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
 .win-btn {width:40px;padding:0;color:var(--quiet)}
 .win-btn svg {width:16px;stroke:currentColor;vertical-align:middle}
 #btn-close:hover {background:#a42c41;color:white}
-aside {grid-area:1/1/3/2;position:relative;overflow:hidden;background:#0e1c32;display:grid;place-items:center}
+aside {grid-area:1/1/3/2;position:relative;overflow:hidden;background:#1a122c;display:grid;place-items:center}
 aside svg {position:absolute;width:100%;height:100%}
 aside img {width:54%;position:relative;animation:arrive .45s ease-out}
 aside small {position:absolute;bottom:22px;left:24px;color:var(--quiet);font-variant-numeric:tabular-nums}
@@ -42,8 +42,8 @@ h1 {font-size:46px;max-width:8ch}
 .welcome-lead,.done-detail {font-size:15px;color:var(--quiet);max-width:39ch;line-height:1.6}
 .actions,.manage-actions,.path-row {gap:8px;flex-wrap:wrap}
 .actions {justify-content:flex-end}
-.primary {background:var(--blue);color:#061426;min-height:46px}
-.primary:hover:enabled {background:#a2dfff}
+.primary {background:var(--accent);color:#190d30;min-height:46px}
+.primary:hover:enabled {background:#c5a8ff}
 .ghost,.link,.run-step {background:#16202d}
 .welcome .actions {display:grid;grid-template-columns:1fr 1fr}
 #to-settings {grid-area:1/1/2/3}
@@ -54,16 +54,16 @@ h1 {font-size:46px;max-width:8ch}
 .path {flex:1;min-width:0;padding:12px;background:#101825;border:1px solid #394759;border-radius:7px;user-select:text}
 .path.invalid {border-color:var(--danger)}
 .check {cursor:pointer;gap:10px}
-input[type=checkbox] {width:18px;height:18px;margin:0;accent-color:var(--blue)}
+input[type=checkbox] {width:18px;height:18px;margin:0;accent-color:var(--accent)}
 .hint,.item-meta,.step-command,.step-chip,.verify-command,.verify-output,.error-detail,#transfer {font-size:13px;color:var(--quiet);user-select:text}
 #hint {margin-top:8px}
 .progress {display:flex;flex-direction:column;gap:16px}
 .percent {order:-1;font-size:62px;font-variant-numeric:tabular-nums}
 .bar {height:6px;background:var(--line);border-radius:4px;overflow:hidden}
-.bar-fill {height:100%;background:var(--blue);transform-origin:left;transform:scaleX(0);transition:transform .1s linear}
+.bar-fill {height:100%;background:var(--accent);transform-origin:left;transform:scaleX(0);transition:transform .1s linear}
 #transfer {min-height:22px;font-variant-numeric:tabular-nums}
 .link {align-self:flex-end}
-.done-mark svg {width:54px;border:2px solid;border-radius:50%;color:var(--blue);fill:none;stroke:currentColor;stroke-width:3}
+.done-mark svg {width:54px;border:2px solid;border-radius:50%;color:var(--accent);fill:none;stroke:currentColor;stroke-width:3}
 .error-text {font-size:22px}
 .error-detail {max-height:155px;overflow:auto;white-space:pre-wrap}
 .manage,.verify {gap:10px;padding:8px 28px 20px}
@@ -75,7 +75,7 @@ input[type=checkbox] {width:18px;height:18px;margin:0;accent-color:var(--blue)}
 .list {list-style:none;padding:0;max-height:125px;overflow:auto;user-select:text}
 .list-item,.verify-item,.fact,.problem {padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}
 .item-meta {display:block}
-.usable .item-meta,.running {color:var(--blue)}
+.usable .item-meta,.running {color:var(--accent)}
 .passed {color:#82e2bc}
 #diag-list {max-height:250px}
 .verify-list,.verify-output {flex:1;min-height:78px;max-height:none}
