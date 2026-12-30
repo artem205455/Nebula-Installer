@@ -393,7 +393,8 @@ jobs:
         run: go run ./cmd/nebula-brandicon -verify-pe build/bin/NebulaInstaller.exe -ico build/windows/icon.ico
 
       # The distribution server is a plain Go binary with no cgo and no
-      # dependencies, so both targets build here and ship as one ZIP artifact.
+      # dependencies, so both targets build here. Nothing is uploaded to
+      # Actions Artifacts: the job compiles both binaries and checks them.
       - name: Build the distribution server
         shell: bash
         run: |
@@ -404,27 +405,4 @@ jobs:
           GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/server/nebula-server.exe ./cmd/nebula-server
           test -f build/server/nebula-server
           test -f build/server/nebula-server.exe
-          python3 -c "import zipfile;z=zipfile.ZipFile('build/server/nebula-server.zip','w',zipfile.ZIP_DEFLATED);[z.write('build/server/'+f,f) for f in ('nebula-server','nebula-server.exe')];z.close()"
           ls -la build/server
-
-      - name: Keep the distribution server
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: nebula-server
-          path: |
-            build/server/nebula-server
-            build/server/nebula-server.exe
-            build/server/nebula-server.zip
-          if-no-files-found: error
-          retention-days: 14
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        continue-on-error: true
-        with:
-          name: NebulaInstaller
-          path: |
-            build/bin/NebulaInstaller.exe
-            build/bin/NebulaInstaller.exe.sha256
-          if-no-files-found: error
-          retention-days: 14

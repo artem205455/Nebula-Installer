@@ -660,6 +660,13 @@ func commitTree(staging, target string) error {
 }
 
 func moveDir(src, dst string) error {
+	// Staging shares the target volume. Move new subtrees in one operation;
+	// existing folders still need the merge below to retain user files.
+	if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
+		if err := os.Rename(src, dst); err == nil {
+			return nil
+		}
+	}
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return err
 	}
