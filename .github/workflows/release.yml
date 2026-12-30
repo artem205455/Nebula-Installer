@@ -15,7 +15,7 @@ on:
   push:
     tags: ["v*"]
     branches: [main]
-    paths: ["docs/releases/1.1.0.md"]
+    paths: ["frontend/dist/**", "internal/**", "scripts/**", "docs/releases/1.1.0.md"]
   workflow_dispatch:
 
 permissions:

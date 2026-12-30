@@ -15,12 +15,12 @@
 
   const I18N = {
     ru: {
-      next: "Настроить установку",
+      next: "Начать установку",
       settings: "Параметры установки",
       installPath: "Путь установки",
       browse: "Обзор",
       createShortcut: "Создать ярлык",
-      startInstall: "Начать установку",
+      startInstall: "Далее",
       cancel: "Отмена",
       cancelling: "Отмена…",
       close: "Закрыть",
@@ -99,12 +99,12 @@
       },
     },
     en: {
-      next: "Set up installation",
+      next: "Start installation",
       settings: "Installation options",
       installPath: "Install folder",
       browse: "Browse",
       createShortcut: "Create a desktop shortcut",
-      startInstall: "Start installation",
+      startInstall: "Next",
       cancel: "Cancel",
       cancelling: "Cancelling…",
       close: "Close",
@@ -1128,7 +1128,7 @@
       [el.toVerify, 'M3 5h18v14H3z M6 9l3 3-3 3m6 0h5'],
       [el.toManage, 'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z'],
       [el.browse, 'M2 5h8l2 3h10v12H2z'],
-      [el.start, 'M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6']
+      [el.next, 'M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6']
     ]) button.insertAdjacentHTML('afterbegin', `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`);
     el.stage.setAttribute('role', 'status');
     el.percent.insertAdjacentHTML('afterend', '<p id="transfer"></p>');

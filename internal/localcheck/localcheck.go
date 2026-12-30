@@ -8,11 +8,16 @@
 package localcheck
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	"github.com/nebula-client/installer/scripts"
 )
 
 const (
@@ -47,8 +52,9 @@ type Setup struct {
 
 // Discover looks for the script beside the executable and above the working
 // directory, so a build started from the checkout finds it with no setting at
-// all. Nothing is guessed and nothing is downloaded: when it is not there, the
-// reason names the folders that were looked in.
+// all. On Windows it falls back to the copy embedded in the installer, so the
+// verification screen also works when the EXE is run on its own. Nothing is
+// guessed and nothing is downloaded.
 func Discover() Setup {
 	var tried []string
 	for _, start := range starts() {
@@ -67,7 +73,47 @@ func Discover() Setup {
 			dir = parent
 		}
 	}
+	if runtime.GOOS == "windows" {
+		embedded := embeddedSetup()
+		if embedded.Found {
+			return embedded
+		}
+		if embedded.Reason != "" {
+			tried = append(tried, embedded.Reason)
+		}
+	}
 	return Setup{Reason: notFound(tried)}
+}
+
+// embeddedSetup writes the copy of verify-locally.ps1 compiled into the
+// installer to a content-addressed temporary folder and returns it as a setup.
+func embeddedSetup() Setup {
+	if len(scripts.VerifyLocally) == 0 {
+		return Setup{Reason: "the embedded verification script is empty"}
+	}
+	root, err := os.Getwd()
+	if err != nil || strings.TrimSpace(root) == "" {
+		root = "."
+	}
+	if filepath.Base(root) == repoName {
+		root = filepath.Dir(root)
+	}
+	sum := sha256.Sum256(scripts.VerifyLocally)
+	dir := filepath.Join(os.TempDir(), "nebula-verify-"+hex.EncodeToString(sum[:8]))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return Setup{Reason: "cannot create the embedded script folder: " + err.Error()}
+	}
+	script := filepath.Join(dir, ScriptName)
+	if err := os.WriteFile(script, scripts.VerifyLocally, 0o644); err != nil {
+		return Setup{Reason: "cannot write the embedded verification script: " + err.Error()}
+	}
+	return Setup{
+		Found:   true,
+		Root:    root,
+		Script:  script,
+		Command: fmt.Sprintf(`powershell -ExecutionPolicy Bypass -File "%s" -Root "%s"`,
+			script, root),
+	}
 }
 
 // Locate looks for the script in a folder the user picked: either the folder
