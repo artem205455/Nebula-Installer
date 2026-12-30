@@ -3,7 +3,6 @@ package installer_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -12,29 +11,26 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nebula-client/installer/internal/config"
-	"github.com/nebula-client/installer/internal/cryptogcm"
 	"github.com/nebula-client/installer/internal/installer"
-	"github.com/nebula-client/installer/internal/manifest"
 	"github.com/nebula-client/installer/internal/pack"
 	"github.com/nebula-client/installer/internal/pearch"
-	"github.com/nebula-client/installer/internal/signing"
-	"github.com/nebula-client/installer/internal/verify"
 )
 
-// release is a complete, self contained fake release: a signed manifest served
-// over TLS plus the archive it describes.
+// release is a complete, self contained fake release database: the file list
+// the Nebula Web server answers with, and the launcher package it describes.
 type release struct {
 	server *httptest.Server
-	man    *manifest.Manifest
-	priv   ed25519.PrivateKey
-	pub    ed25519.PublicKey
-	doc    []byte
 	body   []byte
+	size   int64
+	digest string
 	url    string
+	// published is false when the database lists the launcher package at all.
+	published bool
 }
 
 // peLauncher writes the smallest PE image the installer's architecture guard
@@ -61,7 +57,7 @@ func newRelease(t *testing.T) *release {
 	mustWrite(t, filepath.Join(payloadDir, "mods", "nebula-hud.jar"), "jar-bytes")
 	mustWrite(t, filepath.Join(payloadDir, "config", "nebula.toml"), "enabled = true\n")
 
-	zipPath := filepath.Join(t.TempDir(), "nebula-client-1.4.2.zip")
+	zipPath := filepath.Join(t.TempDir(), "NebulaLauncher.zip")
 	res, err := pack.Zip(context.Background(), pack.Options{SourceDir: payloadDir, Output: zipPath})
 	if err != nil {
 		t.Fatalf("pack: %v", err)
@@ -71,78 +67,83 @@ func newRelease(t *testing.T) *release {
 		t.Fatalf("read archive: %v", err)
 	}
 
-	seed, pub := signing.NewKeyPair()
-	priv := ed25519.NewKeyFromSeed(seed)
-
-	rel := &release{priv: priv, pub: pub, body: zipBytes}
+	rel := &release{
+		body:      zipBytes,
+		size:      res.Size,
+		digest:    strings.ToLower(res.SHA256),
+		published: true,
+	}
 
 	mux := http.NewServeMux()
 	rel.server = httptest.NewTLSServer(mux)
-	mux.HandleFunc("/manifest.json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/releases", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(rel.doc)
+		_, _ = w.Write(rel.list())
 	})
-	mux.HandleFunc("/pkg.zip", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/releases/"+config.LauncherFileName, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/zip")
 		// Announce the real length so a test that shortens the body is caught by
 		// the installer's size check rather than by the HTTP layer.
 		w.Header().Set("Content-Length", strconv.Itoa(len(rel.body)))
 		_, _ = w.Write(rel.body)
 	})
-
-	rel.man = &manifest.Manifest{
-		Schema:     manifest.SupportedSchema,
-		Component:  manifest.ComponentLauncher,
-		Channel:    config.Channel,
-		Version:    "1.4.2",
-		ReleasedAt: time.Date(2025, time.March, 1, 12, 0, 0, 0, time.UTC),
-		Notes:      "unit test release",
-		Entrypoint: "Nebula.exe",
-		KeyID:      "launcher-release-1",
-		Package: manifest.Package{
-			URL:    rel.server.URL + "/pkg.zip",
-			Size:   res.Size,
-			SHA256: res.SHA256,
-			Format: "zip",
-		},
-	}
-	rel.sign(t)
-	rel.url = rel.server.URL + "/manifest.json"
+	rel.url = rel.server.URL + "/releases"
 	t.Cleanup(rel.server.Close)
 	return rel
 }
 
-// sign recomputes the canonical payload and re-signs the manifest, so a test can
-// change a field the same way a maintainer would.
-func (r *release) sign(t *testing.T) {
+// list is the release database's answer: every published file with the size and
+// the SHA-256 the database holds for it.
+func (r *release) list() []byte {
+	type entry struct {
+		Name      string `json:"name"`
+		Size      int64  `json:"size"`
+		SHA256    string `json:"sha256"`
+		UpdatedAt string `json:"updatedAt"`
+		URL       string `json:"url"`
+	}
+	files := []entry{}
+	if r.published {
+		files = append(files, entry{
+			Name:      config.LauncherFileName,
+			Size:      r.size,
+			SHA256:    r.digest,
+			UpdatedAt: "2025-03-01 12:00:00",
+			URL:       r.server.URL + "/releases/" + config.LauncherFileName,
+		})
+	}
+	document, err := json.Marshal(map[string]any{
+		"name":  "Nebula Web",
+		"count": len(files),
+		"files": files,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return document
+}
+
+// version is the label the installer records for the published bytes: the first
+// twelve hex digits of the package's SHA-256.
+func (r *release) version() string {
+	return r.digest[:12]
+}
+
+// publish replaces the package the database lists: a test builds another
+// archive and hands its bytes, size and digest over.
+func (r *release) publish(t *testing.T, body []byte, size int64, digest string) {
 	t.Helper()
-	r.man.Signature = ""
-	if err := r.man.ValidateContent(); err != nil {
-		t.Fatalf("test manifest is invalid: %v", err)
-	}
-	payload, err := r.man.SigningPayload()
-	if err != nil {
-		t.Fatalf("SigningPayload: %v", err)
-	}
-	sig, err := signing.Sign(r.priv, payload)
-	if err != nil {
-		t.Fatalf("Sign: %v", err)
-	}
-	r.man.Signature = sig
-	doc, err := json.MarshalIndent(r.man, "", "  ")
-	if err != nil {
-		t.Fatalf("Marshal: %v", err)
-	}
-	r.doc = doc
+	r.body = body
+	r.size = size
+	r.digest = strings.ToLower(digest)
 }
 
 func (r *release) options(target string) installer.Options {
 	return installer.Options{
-		TargetDir:    target,
-		ManifestURL:  r.url,
-		HTTPClient:   r.server.Client(),
-		PublicKey:    r.pub,
-		SkipShortcut: true,
+		TargetDir:       target,
+		ReleaseIndexURL: r.url,
+		HTTPClient:      r.server.Client(),
+		SkipShortcut:    true,
 	}
 }
 
@@ -158,8 +159,8 @@ func TestInstallThenReinstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if res.Version != "1.4.2" {
-		t.Fatalf("version = %q", res.Version)
+	if res.Version != rel.version() {
+		t.Fatalf("version = %q, want %q", res.Version, rel.version())
 	}
 	if res.Files != 3 {
 		t.Fatalf("files = %d, want 3", res.Files)
@@ -198,11 +199,11 @@ func TestInstallThenReinstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadMarker: %v", err)
 	}
-	if marker == nil || marker.Version != "1.4.2" {
+	if marker == nil || marker.Version != rel.version() {
 		t.Fatalf("marker = %+v", marker)
 	}
-	if marker.SHA256 != rel.man.Package.NormalizedSHA256() {
-		t.Fatalf("marker digest = %s", marker.SHA256)
+	if marker.SHA256 != rel.digest {
+		t.Fatalf("marker digest = %s, want %s", marker.SHA256, rel.digest)
 	}
 	if _, err := os.Stat(filepath.Join(target, config.StagingDir)); !os.IsNotExist(err) {
 		t.Fatal("the staging folder was left behind")
@@ -227,24 +228,20 @@ func TestInstallThenReinstall(t *testing.T) {
 	}
 }
 
-func TestUntrustedSignatureIsRejected(t *testing.T) {
+func TestReleaseDatabaseWithoutTheLauncherPackageIsRejected(t *testing.T) {
 	rel := newRelease(t)
+	rel.published = false
 	target := filepath.Join(t.TempDir(), "client")
-	opt := rel.options(target)
 
-	// Same manifest, a key the installer does not trust.
-	_, otherPub := signing.NewKeyPair()
-	opt.PublicKey = otherPub
-
-	_, err := installer.Run(context.Background(), opt)
-	if !errors.Is(err, installer.ErrSignature) {
-		t.Fatalf("got %v, want ErrSignature", err)
+	_, err := installer.Run(context.Background(), rel.options(target))
+	if !errors.Is(err, installer.ErrManifest) {
+		t.Fatalf("got %v, want ErrManifest", err)
 	}
-	if installer.Classify(err) != installer.CodeSignature {
+	if installer.Classify(err) != installer.CodeManifest {
 		t.Fatalf("Classify = %q", installer.Classify(err))
 	}
 	if _, statErr := os.Stat(filepath.Join(target, "Nebula.exe")); !os.IsNotExist(statErr) {
-		t.Fatal("files were written despite a bad signature")
+		t.Fatal("files were written although the database lists no package")
 	}
 }
 
@@ -273,30 +270,41 @@ func TestTruncatedPackageIsRejected(t *testing.T) {
 	}
 }
 
-func TestManifestForAnotherChannelIsRejected(t *testing.T) {
+// The digest the database states is what the download is checked against: a
+// package that does not hash to it is refused before anything is unpacked.
+func TestAnotherDigestFromTheDatabaseIsRejected(t *testing.T) {
 	rel := newRelease(t)
-	rel.man.Channel = "beta"
-	rel.sign(t)
+	rel.digest = strings.Repeat("ab", 32)
 
 	_, err := installer.Run(context.Background(), rel.options(filepath.Join(t.TempDir(), "client")))
-	if !errors.Is(err, installer.ErrManifest) {
-		t.Fatalf("got %v, want ErrManifest", err)
+	if !errors.Is(err, installer.ErrIntegrity) {
+		t.Fatalf("got %v, want ErrIntegrity", err)
 	}
 }
 
 func TestPackageWithoutEntrypointIsRejected(t *testing.T) {
 	rel := newRelease(t)
-	rel.man.Entrypoint = "Missing.exe"
-	rel.sign(t)
+	payloadDir := t.TempDir()
+	mustWrite(t, filepath.Join(payloadDir, "readme.txt"), "no launcher here")
+	zipPath := filepath.Join(t.TempDir(), "payload.zip")
+	res, err := pack.Zip(context.Background(), pack.Options{SourceDir: payloadDir, Output: zipPath})
+	if err != nil {
+		t.Fatalf("pack: %v", err)
+	}
+	body, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel.publish(t, body, res.Size, res.SHA256)
 
-	_, err := installer.Run(context.Background(), rel.options(filepath.Join(t.TempDir(), "client")))
+	_, err = installer.Run(context.Background(), rel.options(filepath.Join(t.TempDir(), "client")))
 	if !errors.Is(err, installer.ErrPackage) {
 		t.Fatalf("got %v, want ErrPackage", err)
 	}
 }
 
-// TestA32BitLauncherIsRefusedBeforeInstall proves that a correctly signed
-// package cannot put a 32-bit launcher on disk: Wails v2 has no windows/386
+// TestA32BitLauncherIsRefusedBeforeInstall proves that a package matching the
+// database cannot put a 32-bit launcher on disk: Wails v2 has no windows/386
 // target, so such a package could never start.
 func TestA32BitLauncherIsRefusedBeforeInstall(t *testing.T) {
 	rel := newRelease(t)
@@ -313,13 +321,11 @@ func TestA32BitLauncherIsRefusedBeforeInstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pack: %v", err)
 	}
-	rel.body, err = os.ReadFile(zipPath)
+	body, err := os.ReadFile(zipPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rel.man.Package.Size = res.Size
-	rel.man.Package.SHA256 = res.SHA256
-	rel.sign(t)
+	rel.publish(t, body, res.Size, res.SHA256)
 
 	target := filepath.Join(t.TempDir(), "client")
 	_, err = installer.Run(context.Background(), rel.options(target))
@@ -354,15 +360,14 @@ func TestCancellationStopsTheInstall(t *testing.T) {
 func TestCheckReadsThePublishedVersion(t *testing.T) {
 	rel := newRelease(t)
 	got, err := installer.Check(context.Background(), installer.Options{
-		ManifestURL: rel.url,
-		HTTPClient:  rel.server.Client(),
-		PublicKey:   rel.pub,
+		ReleaseIndexURL: rel.url,
+		HTTPClient:      rel.server.Client(),
 	})
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
-	if got.Version != "1.4.2" {
-		t.Fatalf("version = %q", got.Version)
+	if got.Version != rel.version() {
+		t.Fatalf("version = %q, want %q", got.Version, rel.version())
 	}
 	if got.Size != int64(len(rel.body)) {
 		t.Fatalf("size = %d", got.Size)
@@ -463,60 +468,5 @@ func TestFolderWithLostRecordIsRepairable(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(target, "Nebula.exe"))
 	if err != nil || !bytes.Equal(got, peLauncher(t, pearch.MachineAMD64)) {
 		t.Fatalf("launcher was not repaired: %d bytes, %v", len(got), err)
-	}
-}
-
-func TestEncryptedPackageInstalls(t *testing.T) {
-	rel := newRelease(t)
-	key := bytes.Repeat([]byte{0x11}, cryptogcm.KeySize)
-
-	var sealed bytes.Buffer
-	if err := cryptogcm.Encrypt(key, "pkg-1", bytes.NewReader(rel.body), &sealed); err != nil {
-		t.Fatalf("Encrypt: %v", err)
-	}
-	rel.body = sealed.Bytes()
-	rel.man.Package.Size = int64(len(rel.body))
-	rel.man.Package.SHA256 = verify.SHA256Bytes(rel.body)
-	rel.man.Package.Encrypted = true
-	rel.man.Package.KeyID = "pkg-1"
-	rel.sign(t)
-
-	target := filepath.Join(t.TempDir(), "Client")
-	opt := rel.options(target)
-	opt.PackageKey = func(string) ([]byte, error) { return key, nil }
-
-	res, err := installer.Run(context.Background(), opt)
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if res.Files != 3 {
-		t.Fatalf("files = %d, want 3", res.Files)
-	}
-	if _, err := os.Stat(filepath.Join(target, "Nebula.exe")); err != nil {
-		t.Fatalf("entrypoint missing after an encrypted install: %v", err)
-	}
-}
-
-func TestEncryptedPackageKeyIDMismatchIsRefused(t *testing.T) {
-	rel := newRelease(t)
-	key := bytes.Repeat([]byte{0x22}, cryptogcm.KeySize)
-
-	var sealed bytes.Buffer
-	if err := cryptogcm.Encrypt(key, "pkg-1", bytes.NewReader(rel.body), &sealed); err != nil {
-		t.Fatalf("Encrypt: %v", err)
-	}
-	rel.body = sealed.Bytes()
-	rel.man.Package.Size = int64(len(rel.body))
-	rel.man.Package.SHA256 = verify.SHA256Bytes(rel.body)
-	rel.man.Package.Encrypted = true
-	rel.man.Package.KeyID = "pkg-2" // the container says pkg-1
-	rel.sign(t)
-
-	opt := rel.options(filepath.Join(t.TempDir(), "Client"))
-	opt.PackageKey = func(string) ([]byte, error) { return key, nil }
-
-	_, err := installer.Run(context.Background(), opt)
-	if !errors.Is(err, installer.ErrDecrypt) {
-		t.Fatalf("got %v, want ErrDecrypt", err)
 	}
 }

@@ -8,7 +8,6 @@ package installer
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
@@ -22,12 +21,12 @@ import (
 	"github.com/nebula-client/installer/internal/config"
 	"github.com/nebula-client/installer/internal/cryptogcm"
 	"github.com/nebula-client/installer/internal/download"
-	"github.com/nebula-client/installer/internal/keys"
 	"github.com/nebula-client/installer/internal/manifest"
 	"github.com/nebula-client/installer/internal/netroute"
 	"github.com/nebula-client/installer/internal/paths"
 	"github.com/nebula-client/installer/internal/pearch"
 	"github.com/nebula-client/installer/internal/platform"
+	"github.com/nebula-client/installer/internal/releaseindex"
 	"github.com/nebula-client/installer/internal/shortcut"
 	"github.com/nebula-client/installer/internal/uninstall"
 	"github.com/nebula-client/installer/internal/verify"
@@ -67,20 +66,14 @@ type Progress struct {
 type Options struct {
 	// TargetDir is the install folder. Empty means the default location.
 	TargetDir string
-	// ManifestURL overrides the packaged manifest location.
-	ManifestURL string
+	// ReleaseIndexURL overrides the release database's file list.
+	ReleaseIndexURL string
 	// SkipShortcut disables desktop shortcut creation.
 	SkipShortcut bool
 	// ShortcutName is the .lnk name without extension.
 	ShortcutName string
 	// Progress receives throttled progress snapshots. It must not block.
 	Progress func(Progress)
-	// PublicKey overrides the embedded keyring. Tests use this; production
-	// must leave it nil.
-	PublicKey ed25519.PublicKey
-	// SkipSignature disables signature verification. Only honoured when the
-	// binary was built in DevMode or AllowInsecure is set.
-	SkipSignature bool
 	// AllowInsecure permits plain http downloads (tests, local mirrors).
 	AllowInsecure bool
 	// AllowHTTPHosts lists the "host:port" values for which plain http is
@@ -156,9 +149,9 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	// inside the user's install directory.
 	defer func() { _ = os.RemoveAll(staging) }()
 
-	// --- signed manifest ----------------------------------------------------
+	// --- the release database -----------------------------------------------
 	opt.Progress(Progress{Stage: StageManifest, Percent: 1, Message: stageLabel(StageManifest)})
-	m, err := fetchManifest(ctx, &opt)
+	m, err := fetchRelease(ctx, &opt)
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +345,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		Entrypoint:       entry,
 		InstalledAt:      opt.Now().UTC(),
 		InstallerVersion: config.InstallerVersion,
-		ManifestURL:      opt.ManifestURL,
+		ManifestURL:      opt.ReleaseIndexURL,
 		Files:            summary.Files,
 		Bytes:            summary.Bytes,
 	}
@@ -449,14 +442,14 @@ func (o *Options) applyDefaults() {
 	if o.Progress == nil {
 		o.Progress = func(Progress) {}
 	}
-	if strings.TrimSpace(o.ManifestURL) == "" {
-		o.ManifestURL = config.ManifestURL
+	if strings.TrimSpace(o.ReleaseIndexURL) == "" {
+		o.ReleaseIndexURL = config.ReleaseIndexURL
 	}
-	// The URL is baked in from a repository variable, so it can carry a
-	// zero-width character that is invisible everywhere and would turn every
-	// request into a 404. Clean the characters that cannot be part of a URL and
-	// keep the rest exactly as given.
-	o.ManifestURL, _ = config.CleanURL(o.ManifestURL)
+	// The address is baked in at build time, so it can carry a zero-width
+	// character that is invisible everywhere and would turn every request into
+	// a 404. Clean the characters that cannot be part of a URL and keep the
+	// rest exactly as given.
+	o.ReleaseIndexURL, _ = config.CleanURL(o.ReleaseIndexURL)
 	if strings.TrimSpace(o.ShortcutName) == "" {
 		o.ShortcutName = config.ShortcutName
 	}
@@ -485,87 +478,78 @@ func (o *Options) applyDefaults() {
 	}
 }
 
-// fetchManifest downloads, parses and authenticates the release manifest.
-func fetchManifest(ctx context.Context, opt *Options) (*manifest.Manifest, error) {
+// fetchRelease reads the launcher package's row from the release database and
+// describes it as the manifest the rest of the run works from: the address the
+// file is downloaded from, its size and the SHA-256 the database holds. That
+// digest is what the download is verified against.
+func fetchRelease(ctx context.Context, opt *Options) (*manifest.Manifest, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, config.ManifestTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, opt.ManifestURL, nil)
+	index, err := releaseindex.Fetch(reqCtx, opt.HTTPClient, opt.ReleaseIndexURL, config.UserAgent(),
+		config.MaxManifestBytes)
+	if err != nil {
+		if errors.Is(err, releaseindex.ErrUnreachable) {
+			// The bare dial error names an address and nothing else. The route
+			// report says which proxy was used, which addresses the name
+			// resolved to, and whether each one accepted a connection, so a
+			// proxy that was not used or a stale record is visible in the log.
+			return nil, fmt.Errorf("%w: cannot reach the release database: %w\n%s",
+				ErrNetwork, err, netroute.Explain(context.Background(), opt.ReleaseIndexURL, err))
+		}
+		return nil, fmt.Errorf("%w: %w", ErrManifest, err)
+	}
+	file, err := index.Find(config.LauncherFileName)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrManifest, err)
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", config.UserAgent())
-	req.Header.Set("Cache-Control", "no-cache")
-
-	resp, err := opt.HTTPClient.Do(req)
+	address, err := releaseindex.Address(opt.ReleaseIndexURL, file)
 	if err != nil {
-		// The bare dial error names an address and nothing else. The route
-		// report says which proxy was used, which addresses the name
-		// resolved to, and whether each one accepted a connection, so a proxy
-		// that was not used or a stale record is visible in the log.
-		return nil, fmt.Errorf("%w: cannot reach the release server: %w\n%s",
-			ErrNetwork, err, netroute.Explain(context.Background(), opt.ManifestURL, err))
+		return nil, fmt.Errorf("%w: %v", ErrManifest, err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: release server answered HTTP %d", ErrNetwork, resp.StatusCode)
+	m := &manifest.Manifest{
+		Schema:     manifest.SupportedSchema,
+		Component:  config.Component,
+		Channel:    config.Channel,
+		Version:    releaseVersion(file.SHA256),
+		ReleasedAt: releaseTime(file.UpdatedAt),
+		Entrypoint: config.DefaultEntrypoint,
+		Package: manifest.Package{
+			URL:    address,
+			Size:   file.Size,
+			SHA256: strings.ToLower(strings.TrimSpace(file.SHA256)),
+			Format: "zip",
+		},
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, config.MaxManifestBytes))
-	if err != nil {
-		return nil, fmt.Errorf("%w: cannot read the manifest: %w", ErrNetwork, err)
-	}
-
-	m, err := manifest.ParseWithPolicy(body, manifest.Policy{
+	if err := m.ValidateContentWithPolicy(manifest.Policy{
 		AllowHTTPHosts: opt.AllowHTTPHosts,
 		// AllowInsecure already permits any plain http download for tests and
-		// local mirrors, so the manifest's scheme check follows it. A release
-		// build never sets it.
+		// local mirrors, so the scheme check follows it. A release build never
+		// sets it.
 		AllowAnyHTTP: opt.AllowInsecure,
-	})
-	if err != nil {
+	}); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrManifest, err)
-	}
-	if strings.TrimSpace(m.Channel) != config.Channel {
-		return nil, fmt.Errorf("%w: manifest channel %q, this installer tracks %q",
-			ErrManifest, m.Channel, config.Channel)
-	}
-	// This installer installs the launcher and nothing else. A manifest for
-	// another component is refused here, before anything is downloaded, so a
-	// client package can never be treated as an application.
-	if got := m.NormalizedComponent(); got != config.Component {
-		return nil, fmt.Errorf("%w: the published manifest describes a %q package; "+
-			"this installer installs the %q", ErrManifest, got, config.Component)
-	}
-	if err := verifyManifest(m, opt); err != nil {
-		return nil, err
 	}
 	return m, nil
 }
 
-// verifyManifest checks the Ed25519 signature over the canonical payload.
-func verifyManifest(m *manifest.Manifest, opt *Options) error {
-	if opt.SkipSignature {
-		if !config.DevMode && !opt.AllowInsecure {
-			return fmt.Errorf("%w: signature verification cannot be disabled in a release build", ErrSignature)
-		}
-		return nil
+// releaseVersion names the published package. The release database carries no
+// version number of its own: the SHA-256 it holds is what identifies the bytes
+// of a release, so its first twelve hex digits serve as the version label.
+func releaseVersion(digest string) string {
+	sum := strings.ToLower(strings.TrimSpace(digest))
+	if len(sum) < 12 {
+		return config.Channel
 	}
-	payload, err := m.SigningPayload()
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrSignature, err)
+	return sum[:12]
+}
+
+// releaseTime is when the database last stored the file, in UTC.
+func releaseTime(updatedAt string) time.Time {
+	if parsed, err := time.Parse("2006-01-02 15:04:05", strings.TrimSpace(updatedAt)); err == nil {
+		return parsed.UTC()
 	}
-	pub := opt.PublicKey
-	if pub == nil {
-		pub, err = keys.Resolve(m.KeyID)
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrSignature, err)
-		}
-	}
-	if err := verify.Ed25519(pub, payload, m.Signature); err != nil {
-		return fmt.Errorf("%w: %v", ErrSignature, err)
-	}
-	return nil
+	return time.Now().UTC()
 }
 
 // decryptFile opens an AES-256-GCM container onto disk and reports the key id
@@ -818,7 +802,7 @@ type Release struct {
 // detect a broken release before the user presses Install.
 func Check(ctx context.Context, opt Options) (*Release, error) {
 	opt.applyDefaults()
-	m, err := fetchManifest(ctx, &opt)
+	m, err := fetchRelease(ctx, &opt)
 	if err != nil {
 		return nil, err
 	}

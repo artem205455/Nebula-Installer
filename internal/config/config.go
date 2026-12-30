@@ -43,6 +43,9 @@ const (
 	// InstallerInfoPath is the route the distribution server answers with the
 	// published installer's version and addresses.
 	InstallerInfoPath = "/installer/stable/installer-info.json"
+	// LauncherFileName is the launcher package the release database publishes
+	// and the installer downloads into the folder the user chose.
+	LauncherFileName = "NebulaLauncher.zip"
 	// FreeSpaceMargin is the room that must stay free beyond the package on
 	// both the install folder and the temp folder before a download starts.
 	FreeSpaceMargin int64 = 128 << 20
@@ -89,6 +92,16 @@ var (
 	//
 	//	-ldflags "-X github.com/nebula-client/installer/internal/config.ManifestURL=https://..."
 	ManifestURL = "https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json"
+
+	// ReleaseIndexURL is the release database's file list, served by the Nebula
+	// Web distribution server: every file published into releases/ with the
+	// size and the SHA-256 the database holds. That digest is what the
+	// installer verifies the downloaded launcher package against, so the
+	// database is the source of truth for what a release is. A release build
+	// may override it with
+	//
+	//	-ldflags "-X github.com/nebula-client/installer/internal/config.ReleaseIndexURL=https://..."
+	ReleaseIndexURL = "https://nebula.moonblue.space/releases"
 
 	// DevMode relaxes production guards. It is only ever true in builds that
 	// pass -X ...config.DevMode=true, never in a release build.

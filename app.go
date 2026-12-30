@@ -282,10 +282,10 @@ func (a *App) Start(opts StartOptions) (State, error) {
 	a.emitState(state)
 
 	go a.run(ctx, cancel, installer.Options{
-		TargetDir:    target,
-		ManifestURL:  config.ManifestURL,
-		SkipShortcut: opts.SkipShortcut,
-		Repair:       opts.Repair,
+		TargetDir:       target,
+		ReleaseIndexURL: config.ReleaseIndexURL,
+		SkipShortcut:    opts.SkipShortcut,
+		Repair:          opts.Repair,
 		Progress: func(p installer.Progress) {
 			a.emit(eventProgress, p)
 		},
@@ -306,8 +306,8 @@ func (a *App) release() {
 func (a *App) run(ctx context.Context, cancel context.CancelFunc, opts installer.Options) {
 	defer cancel()
 
-	a.logger.Printf("install start: dir=%s manifest=%s skipShortcut=%t",
-		opts.TargetDir, opts.ManifestURL, opts.SkipShortcut)
+	a.logger.Printf("install start: dir=%s releaseIndex=%s skipShortcut=%t",
+		opts.TargetDir, opts.ReleaseIndexURL, opts.SkipShortcut)
 	res, err := installer.Run(ctx, opts)
 
 	a.mu.Lock()
@@ -358,7 +358,7 @@ func (a *App) Cancel() {
 func (a *App) CheckLatest() (*installer.Release, error) {
 	ctx, cancel := context.WithTimeout(a.ctx, config.ManifestTimeout)
 	defer cancel()
-	rel, err := installer.Check(ctx, installer.Options{ManifestURL: config.ManifestURL})
+	rel, err := installer.Check(ctx, installer.Options{ReleaseIndexURL: config.ReleaseIndexURL})
 	if err != nil {
 		a.logger.Printf("release check failed: %v", err)
 		return nil, err
